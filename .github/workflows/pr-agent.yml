@@ -1,0 +1,56 @@
+name: PR Agent
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: pr-agent-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr_agent:
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.sender.type != 'Bot' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: PR Agent
+        uses: the-pr-agent/pr-agent@v0.49.0
+        env:
+          OPENAI_KEY: ${{ secrets.REQUESTY_API_KEY }}
+          OPENAI__API_BASE: https://router.requesty.ai/v1
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Requesty IDs: deepseek/deepseek-v4.1-flash-1017, gpt-6.1-terra and
+          # moonshot/kimi-k3.1-pro. The openai/ prefix is litellm's transport prefix
+          # for the OpenAI-compatible Requesty endpoint, not part of the Requesty ID.
+          CONFIG__MODEL: openai/deepseek/deepseek-v4.1-flash-1017
+          CONFIG__FALLBACK_MODELS: '["openai/gpt-6.1-terra", "openai/moonshot/kimi-k3.1-pro"]'
+          CONFIG__TEMPERATURE: "0.2"
+          CONFIG__REASONING_EFFORT: high
+          CONFIG__MAX_MODEL_TOKENS: "200000"
+          CONFIG__CUSTOM_MODEL_MAX_TOKENS: "200000"
+          CONFIG__MAX_OUTPUT_TOKENS: "131072"
+          CONFIG__AI_TIMEOUT: "1800"
+          CONFIG__PERSISTENT_INLINE_COMMENTS: "true"
+          PR_REVIEWER__PERSISTENT_COMMENT: "false"
+          PR_REVIEWER__INLINE_KEY_ISSUES: "true"
+          PR_REVIEWER__NUM_MAX_FINDINGS: "3"
+          PR_REVIEWER__REQUIRE_ALL_THRESHOLDS_FOR_INCREMENTAL_REVIEW: "false"
+          PR_REVIEWER__MINIMAL_COMMITS_FOR_INCREMENTAL_REVIEW: "0"
+          PR_REVIEWER__EXTRA_INSTRUCTIONS: >-
+            Review only the changed lines. Base every finding on the diff or the repository
+            context in the prompt; do not claim that a file, unit, registry entry, or
+            directory is missing without confirming it against the complete PR file list.
+            Do not re-raise a finding that an earlier review already reported unless the
+            new code still violates it.
+          GITHUB_ACTION_CONFIG__AUTO_REVIEW: "true"
+          GITHUB_ACTION_CONFIG__AUTO_DESCRIBE: "false"
+          GITHUB_ACTION_CONFIG__AUTO_IMPROVE: "false"
+          GITHUB_ACTION_CONFIG__HANDLE_PUSH_TRIGGER: "true"
+          GITHUB_ACTION_CONFIG__PUSH_COMMANDS: '["/review -i"]'
+          GITHUB_ACTION_CONFIG__FAIL_ON_TOOL_ERRORS: "false"
