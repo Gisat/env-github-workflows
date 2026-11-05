@@ -1,7 +1,10 @@
 name: PR Agent
 
 on:
-  workflow_dispatch:
+  workflow_call:
+    secrets:
+      REQUESTY_API_KEY:
+        required: true
 
 permissions:
   contents: read

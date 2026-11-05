@@ -1,7 +1,32 @@
 name: PR Checks
 
 on:
-  workflow_dispatch:
+  workflow_call:
+    inputs:
+      node-version:
+        description: Node.js version passed to actions/setup-node
+        type: string
+        default: lts/*
+      run-lint:
+        description: Run the lint job
+        type: boolean
+        default: true
+      run-format-check:
+        description: Run the format-check job
+        type: boolean
+        default: true
+      run-test:
+        description: Run the test job
+        type: boolean
+        default: true
+      run-docker-build:
+        description: Run the docker-build job
+        type: boolean
+        default: true
+      docker-image-tag:
+        description: Local tag for the built Docker image
+        type: string
+        default: local/app:test
 
 permissions:
   contents: read
@@ -13,6 +38,7 @@ concurrency:
 
 jobs:
   lint:
+    if: ${{ inputs.run-lint }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -21,7 +47,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: lts/*
+          node-version: ${{ inputs.node-version }}
           cache: npm
 
       - name: Install dependencies
@@ -31,6 +57,7 @@ jobs:
         run: npm run lint
 
   format-check:
+    if: ${{ inputs.run-format-check }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -39,7 +66,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: lts/*
+          node-version: ${{ inputs.node-version }}
           cache: npm
 
       - name: Install dependencies
@@ -49,6 +76,7 @@ jobs:
         run: npm run format:check
 
   test:
+    if: ${{ inputs.run-test }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -57,7 +85,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: lts/*
+          node-version: ${{ inputs.node-version }}
           cache: npm
 
       - name: Install dependencies
@@ -67,6 +95,7 @@ jobs:
         run: npm test
 
   docker-build:
+    if: ${{ inputs.run-docker-build }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -80,6 +109,6 @@ jobs:
         with:
           context: .
           load: true
-          tags: app-damstabilityinspector:test
+          tags: ${{ inputs.docker-image-tag }}
           cache-from: type=gha,scope=base
           cache-to: type=gha,scope=base,mode=max

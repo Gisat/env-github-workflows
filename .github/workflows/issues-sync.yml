@@ -1,7 +1,20 @@
 name: Sync GitHub Issues to Notion
 
 on:
-  workflow_dispatch:
+  workflow_call:
+    secrets:
+      NOTION_SYNC_APP_ID:
+        required: true
+      NOTION_SYNC_APP_KEY:
+        required: true
+      NOTION_TOKEN:
+        required: true
+      NOTION_TASK_DS:
+        required: true
+      NOTION_PROJECT_DS:
+        required: true
+      NOTION_USERS_DS:
+        required: true
 
 jobs:
   sync:
