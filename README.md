@@ -1,52 +1,56 @@
 # Shared GitHub Workflows
 
-Single source of truth for the GitHub Actions workflows used across Gisat repositories.
+Single source of truth for GitHub Actions workflows used across Gisat repositories.
 
-This repository is a **template**. It does not run anything by itself: every workflow here is
-`workflow_dispatch`-only. A repository that needs a workflow copies it into its own
-`.github/workflows/` and adds the trigger that repository actually needs.
+The workflows in `.github/workflows/` are **reusable workflows** (`on: workflow_call`). They are
+never copied into consuming repositories and never run on their own here. A consuming repository
+adds a small caller workflow that invokes the shared workflow with `uses:`.
+
+```
+consuming-repo/.github/workflows/pr-checks.yml   (caller: trigger + permissions + secrets)
+                    |
+                    +-- uses: Gisat/env-github-workflows/.github/workflows/pr-checks.yml@main
+```
 
 ## How to use a workflow
 
-1. **Copy the workflow** into the consuming repository:
+1. **Create a caller workflow** in the consuming repository, for example
+   `.github/workflows/pr-checks.yml`, with the trigger that repository needs.
+2. **Reference the shared workflow**:
 
-   ```bash
-   mkdir -p .github/workflows
-
-   # The repository is private, so use the authenticated API rather than raw.githubusercontent.com
-   gh api repos/Gisat/env-github-workflows/contents/.github/workflows/release.yml \
-     -H "Accept: application/vnd.github.raw" > .github/workflows/release.yml
+   ```yaml
+   uses: Gisat/env-github-workflows/.github/workflows/<file>.yml@main
    ```
 
-   Repeat for each workflow you need. Do not copy the whole `.github` directory — only the
-   files listed below.
-
-2. **Add the trigger.** Replace the `on:` block with the event that should run the workflow in
-   that repository. The recommended trigger for each workflow is documented below.
-
-3. **Configure the required secrets** (repository or organization level). Never commit secret
-   values. Use *Settings → Secrets and variables → Actions*, or:
-
-   ```bash
-   gh secret set REQUESTY_API_KEY --repo <owner>/<repo>
-   ```
-
-4. **Satisfy the prerequisites** listed for that workflow (package scripts, `Dockerfile`,
+   Reusable workflows are resolved from the default branch of this repository, so `@main` is the
+   supported ref. Pin to a tag or commit SHA instead once release tags exist here.
+3. **Grant permissions.** The caller's `GITHUB_TOKEN` permissions are the upper bound. A called
+   workflow can only downgrade them, never elevate them, so the caller must grant everything the
+   shared workflow needs.
+4. **Pass secrets.** Either map them explicitly under `secrets:` or use `secrets: inherit`. The
+   secrets must already exist in the consuming repository or organization.
+5. **Meet the prerequisites** for that workflow (package scripts, `Dockerfile`,
    `.releaserc.json`, GitHub App, etc.).
 
-5. **Validate** with a manual run first: *Actions → \<workflow\> → Run workflow*.
+The shared workflows use `github.repository` and `github.ref` from the caller, so they operate on
+the calling repository. They assume the default branch is `main`; pass different values through
+inputs where available, otherwise adapt the workflow here.
 
-The workflows assume the default branch is `main`. If the consuming repository uses a different
-default branch, update every `main` occurrence (triggers, `branches` filters, `release.branches`).
+## Repository access
+
+This repository is private, so GitHub must allow its reusable workflows to be used by other
+repositories: *Settings → Actions → General → Access* must be set to **Accessible from
+repositories in the Gisat organization**. The consuming repository must be in the same
+organization.
 
 ## Available workflows
 
-| Workflow | File | Add this trigger in the consuming repo |
-|----------|------|----------------------------------------|
-| [Sync GitHub Issues to Notion](#sync-github-issues-to-notion) | `issues-sync.yml` | `schedule` (+ keep `workflow_dispatch`) |
+| Workflow | File | Recommended caller trigger |
+|----------|------|----------------------------|
+| [Sync GitHub Issues to Notion](#sync-github-issues-to-notion) | `issues-sync.yml` | `schedule` (+ `workflow_dispatch`) |
 | [PR Agent](#pr-agent) | `pr-agent.yml` | `pull_request` |
 | [PR Checks](#pr-checks) | `pr-checks.yml` | `pull_request` |
-| [Release](#release) | `release.yml` | `push` to `main` (+ keep `workflow_dispatch`) |
+| [Release](#release) | `release.yml` | `push` to `main` (+ `workflow_dispatch`) |
 
 ---
 
@@ -55,14 +59,29 @@ default branch, update every `main` occurrence (triggers, `branches` filters, `r
 Mirrors repository issues into Notion via
 [`Gisat/ptr-github-issues-for-notion`](https://github.com/Gisat/ptr-github-issues-for-notion).
 
-**Trigger to add**
+**Caller example**
 
 ```yaml
+name: Sync issues to Notion
+
 on:
   schedule:
     - cron: '40 */4 * * *'
   workflow_dispatch:
+
+jobs:
+  sync:
+    uses: Gisat/env-github-workflows/.github/workflows/issues-sync.yml@main
+    secrets:
+      NOTION_SYNC_APP_ID: ${{ secrets.NOTION_SYNC_APP_ID }}
+      NOTION_SYNC_APP_KEY: ${{ secrets.NOTION_SYNC_APP_KEY }}
+      NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+      NOTION_TASK_DS: ${{ secrets.NOTION_TASK_DS }}
+      NOTION_PROJECT_DS: ${{ secrets.NOTION_PROJECT_DS }}
+      NOTION_USERS_DS: ${{ secrets.NOTION_USERS_DS }}
 ```
+
+**Inputs** — none.
 
 **Secrets**
 
@@ -77,7 +96,7 @@ on:
 
 **Prerequisites**
 
-- A GitHub App installed on the repository (or organization) with access to issues. The
+- A GitHub App installed on the repository (or organization) with access to issues. The shared
   workflow mints a short-lived token from it for the sync action.
 - A Notion integration with access to the three data sources referenced by the `*_DS` secrets.
 
@@ -88,13 +107,28 @@ on:
 Automated pull-request review using
 [`the-pr-agent/pr-agent`](https://github.com/the-pr-agent/pr-agent).
 
-**Trigger to add**
+**Caller example**
 
 ```yaml
+name: PR Agent
+
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  review:
+    uses: Gisat/env-github-workflows/.github/workflows/pr-agent.yml@main
+    secrets:
+      REQUESTY_API_KEY: ${{ secrets.REQUESTY_API_KEY }}
 ```
+
+**Inputs** — none.
 
 **Secrets**
 
@@ -106,18 +140,17 @@ on:
 
 **Prerequisites**
 
-- The `permissions` block in the workflow must be kept: `contents: read`, `issues: write`,
-  `pull-requests: write`.
-- Keep the `pull_request` trigger. The `concurrency` group reads
-  `github.event.pull_request.number`, which only exists for pull-request events.
+- The caller must trigger on `pull_request`. The shared workflow's `concurrency` group and its
+  skip condition read `github.event.pull_request`, which only exist for pull-request events.
+- The caller must grant `contents: read`, `issues: write`, and `pull-requests: write`.
 
 **Behaviour to be aware of**
 
 - PRs from forks are skipped (`github.event.pull_request.head.repo.full_name == github.repository`).
 - PRs opened by bots are skipped (`github.event.sender.type != 'Bot'`).
 - Model, fallback models, and review thresholds are set through `CONFIG__*`, `PR_REVIEWER__*`
-  and `GITHUB_ACTION_CONFIG__*` environment variables in the workflow. Adjust `CONFIG__MODEL`
-  there if a repository should use a different model.
+  and `GITHUB_ACTION_CONFIG__*` environment variables in the shared workflow. Adjust
+  `CONFIG__MODEL` there if a repository should use a different model.
 
 ---
 
@@ -125,35 +158,47 @@ on:
 
 Lint, format check, test, and Docker build for Node.js projects.
 
-**Trigger to add**
+**Caller example**
 
 ```yaml
+name: PR Checks
+
 on:
   pull_request:
-    branches:
-      - main
+    branches: [main]
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  checks:
+    uses: Gisat/env-github-workflows/.github/workflows/pr-checks.yml@main
+    with:
+      node-version: '22'
+      run-docker-build: false
 ```
 
-**Secrets**
+**Inputs**
 
-None.
+| Input | Type | Default | Purpose |
+|-------|------|---------|---------|
+| `node-version` | string | `lts/*` | Node.js version for `actions/setup-node` |
+| `run-lint` | boolean | `true` | Run the `lint` job |
+| `run-format-check` | boolean | `true` | Run the `format-check` job |
+| `run-test` | boolean | `true` | Run the `test` job |
+| `run-docker-build` | boolean | `true` | Run the `docker-build` job |
+| `docker-image-tag` | string | `local/app:test` | Local tag for the built image |
+
+**Secrets** — none.
 
 **Prerequisites**
 
 - `package-lock.json` committed (`npm ci` is used).
 - `package.json` scripts named exactly `lint`, `format:check`, and `test`.
-- A `Dockerfile` at the repository root for the `docker-build` job.
-
-**Customize per repository**
-
-- `branches` filter if the default branch is not `main`.
-- The `docker-build` image tag (`app-damstabilityinspector:test` is specific to the source
-  application) and the `cache-from`/`cache-to` `scope=base` value, so repositories do not share
-  a cache scope.
-- Remove the `docker-build` job for repositories without a `Dockerfile`, or the jobs whose
-  scripts do not exist.
-- `permissions.actions: write` is needed by the `type=gha` Docker cache; keep it only if the
-  Docker job is kept.
+- A `Dockerfile` at the repository root when `run-docker-build` is left enabled.
+- The caller must grant `contents: read` and `actions: write` (`actions: write` is required by the
+  `type=gha` Docker cache).
 
 ---
 
@@ -161,25 +206,44 @@ None.
 
 Semantic release plus a GHCR image build, driven by conventional commits.
 
-**Trigger to add**
+**Caller example**
 
 ```yaml
+name: Release
+
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+  packages: write
+  actions: write
+
+jobs:
+  release:
+    uses: Gisat/env-github-workflows/.github/workflows/release.yml@main
+    secrets:
+      DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
 ```
+
+**Inputs**
+
+| Input | Type | Default | Purpose |
+|-------|------|---------|---------|
+| `node-version` | string | `lts/*` | Node.js version for `actions/setup-node` |
 
 **Secrets**
 
 | Secret | Purpose |
 |--------|---------|
-| `DEPLOY_KEY` | SSH deploy key with write access to the repository |
+| `DEPLOY_KEY` | SSH deploy key with write access to the calling repository |
 
-`GITHUB_TOKEN` is provided automatically and is used for the GitHub release and the GHCR push;
-the workflow's `permissions` block already grants `contents`, `issues`, `pull-requests`,
-`packages`, and `actions` write.
+`GITHUB_TOKEN` is provided automatically and is used for the GitHub release and the GHCR push.
+The caller must grant `contents`, `issues`, `pull-requests`, `packages`, and `actions` write.
 
 **Prerequisites**
 
@@ -221,19 +285,22 @@ the workflow's `permissions` block already grants `contents`, `issues`, `pull-re
 
 **Behaviour to be aware of**
 
-- A `push` to `main` runs semantic-release and then builds/pushes `ghcr.io/<owner>/<repo>` with
-  semver and `latest` tags.
-- A manual `workflow_dispatch` run does **not** create a release. It reuses the latest `v*` tag
-  and only (re)builds the image if that tag does not already exist in GHCR.
-- Images are pushed to GHCR as `ghcr.io/${{ github.repository }}`; the package must allow the
+- When the caller runs on `push` to `main`, semantic-release creates the release and then
+  builds/pushes `ghcr.io/<owner>/<repo>` with semver and `latest` tags.
+- When the caller runs on `workflow_dispatch`, no release is created. The workflow reuses the
+  latest `v*` tag and only (re)builds the image if that tag does not already exist in GHCR.
+- Images are pushed to `ghcr.io/${{ github.repository }}`; the package must allow the
   repository's `GITHUB_TOKEN` to write to it.
 
 ---
 
 ## Maintenance
 
-- Change a workflow here first, then propagate the change to consuming repositories. This
-  repository is the source of truth; copies in other repositories are not updated automatically.
-- Keep the workflow filenames stable so copies are easy to diff against this repository.
-- Never add real secret values to a workflow file. Reference them as
-  `${{ secrets.NAME }}` and document the name in the table above.
+- Change a workflow here only. Consuming repositories reference it directly, so no copies exist
+  to keep in sync.
+- Treat the `on: workflow_call` interface (inputs and secrets) as a contract. Adding optional
+  inputs is safe; renaming or removing them breaks callers.
+- Never add real secret values to a workflow file. Reference them as `${{ secrets.NAME }}` and
+  document the name in the tables above.
+- Keep these workflows `workflow_call`-only. Do not add `push`, `pull_request`, `schedule`, or
+  `workflow_dispatch` triggers here; triggers belong in the caller workflows.
