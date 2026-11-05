@@ -28,7 +28,12 @@ consuming-repo/.github/workflows/pr-checks.yml   (caller: trigger + permissions 
    workflow can only downgrade them, never elevate them, so the caller must grant everything the
    shared workflow needs.
 4. **Pass secrets.** Either map them explicitly under `secrets:` or use `secrets: inherit`. The
-   secrets must already exist in the consuming repository or organization.
+   secrets must already exist in the consuming repository or organization. Organization-level
+   secrets are **not** automatically visible to a called workflow: defining them at the
+   organization level only makes them readable by the caller repository, so the caller must still
+   pass them explicitly or with `secrets: inherit`. A secret that is not passed resolves to an
+   empty string, and `required: true` only verifies that the caller passed it, not that it has a
+   value.
 5. **Meet the prerequisites** for that workflow (package scripts, `Dockerfile`,
    `.releaserc.json`, GitHub App, etc.).
 
