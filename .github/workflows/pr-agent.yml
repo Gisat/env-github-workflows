@@ -29,8 +29,10 @@ jobs:
       # when reasoning is enabled, and Kimi K3.1 Pro only accepts 1. Override PR-Agent's
       # default list with the models used here (entries match through any provider prefix).
       CONFIG__NO_TEMPERATURE_MODELS: '["anthropic/claude-sonnet-5-5", "kimi-k3.1-pro"]'
-      CONFIG__MAX_MODEL_TOKENS: "200000"
-      CONFIG__CUSTOM_MODEL_MAX_TOKENS: "200000"
+      # Per-call context. All models in the chains support at least 500k (Grok 4.7 is the
+      # smallest); Claude Sonnet 5.5, Kimi K3.1 Pro and DeepSeek V4.1 Flash support 1M.
+      CONFIG__MAX_MODEL_TOKENS: "500000"
+      CONFIG__CUSTOM_MODEL_MAX_TOKENS: "500000"
       CONFIG__MAX_OUTPUT_TOKENS: "131072"
       CONFIG__AI_TIMEOUT: "1800"
       CONFIG__PERSISTENT_INLINE_COMMENTS: "true"
@@ -38,6 +40,10 @@ jobs:
       PR_REVIEWER__INLINE_KEY_ISSUES: "true"
       PR_REVIEWER__REQUIRE_ALL_THRESHOLDS_FOR_INCREMENTAL_REVIEW: "false"
       PR_REVIEWER__MINIMAL_COMMITS_FOR_INCREMENTAL_REVIEW: "0"
+      # If a diff still exceeds the per-call budget, review it in parallel chunks instead
+      # of dropping files from the review.
+      PR_REVIEWER__ENABLE_LARGE_PR_CHUNKING: "true"
+      PR_REVIEWER__MAX_NUMBER_OF_CALLS: "8"
       PR_REVIEWER__EXTRA_INSTRUCTIONS: >-
         Review only the changed lines. Base every finding on the diff or the repository
         context in the prompt; do not claim that a file, unit, registry entry, or

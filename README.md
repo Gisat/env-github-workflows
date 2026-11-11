@@ -159,6 +159,8 @@ jobs:
 - Model, fallback models, and review thresholds are set through `CONFIG__*`, `PR_REVIEWER__*`
   and `GITHUB_ACTION_CONFIG__*` environment variables in the shared workflow. Adjust
   `CONFIG__MODEL` there if a repository should use a different model.
+- Reviews run with a 500k-token per-call context. If a diff still exceeds that budget, PR-Agent
+  splits it into up to 8 parallel chunk reviews and merges the results instead of dropping files.
 
 ---
 
