@@ -25,9 +25,10 @@ jobs:
       OPENAI__API_BASE: https://router.requesty.ai/v1
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       CONFIG__TEMPERATURE: "0.2"
-      # Kimi K3.1 Pro rejects custom temperature (only 1 is allowed). Override
-      # PR-Agent's default list; Kimi is the only model here that needs it.
-      CONFIG__NO_TEMPERATURE_MODELS: '["kimi-k3.1-pro"]'
+      # Models that must not receive a custom temperature. Claude requires temperature=1
+      # when reasoning is enabled, and Kimi K3.1 Pro only accepts 1. Override PR-Agent's
+      # default list with the models used here (entries match through any provider prefix).
+      CONFIG__NO_TEMPERATURE_MODELS: '["anthropic/claude-sonnet-5-5", "kimi-k3.1-pro"]'
       CONFIG__MAX_MODEL_TOKENS: "200000"
       CONFIG__CUSTOM_MODEL_MAX_TOKENS: "200000"
       CONFIG__MAX_OUTPUT_TOKENS: "131072"
@@ -62,8 +63,12 @@ jobs:
           CONFIG__MODEL: openai/anthropic/claude-sonnet-5-5
           CONFIG__FALLBACK_MODELS: '["openai/xai/grok-4.7", "openai/moonshot/kimi-k3.1-pro"]'
           CONFIG__REASONING_EFFORT: low
-          CONFIG__ENABLE_CLAUDE_ADAPTIVE_THINKING: "true"
-          CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: '["xai/grok-4.7", "moonshot/kimi-k3.1-pro"]'
+          # Do not enable Claude adaptive thinking: it sends Anthropic's native
+          # thinking/output_config payload, which litellm's openai/ transport rejects with
+          # UnsupportedParamsError against Requesty's OpenAI-compatible endpoint. Requesty
+          # converts reasoning_effort into a Claude thinking budget instead, so opt Claude
+          # into the generic reasoning_effort path explicitly (it is excluded by default).
+          CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: '["anthropic/claude-sonnet-5-5", "xai/grok-4.7", "moonshot/kimi-k3.1-pro"]'
           PR_REVIEWER__NUM_MAX_FINDINGS: "4"
 
       # Backup: best cost/quality, only if the default step fails. Requesty IDs are
