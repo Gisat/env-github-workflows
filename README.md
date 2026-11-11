@@ -153,6 +153,9 @@ jobs:
 
 - PRs from forks are skipped (`github.event.pull_request.head.repo.full_name == github.repository`).
 - PRs opened by bots are skipped (`github.event.sender.type != 'Bot'`).
+- The default review step uses Claude Sonnet 5.5 at low effort. If that step fails, a backup step
+  retries with DeepSeek V4.1 Flash 1017 at high effort. Both steps use Grok 4.7 and Kimi K3.1
+  Pro as in-run fallback models.
 - Model, fallback models, and review thresholds are set through `CONFIG__*`, `PR_REVIEWER__*`
   and `GITHUB_ACTION_CONFIG__*` environment variables in the shared workflow. Adjust
   `CONFIG__MODEL` there if a repository should use a different model.
