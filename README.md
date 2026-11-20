@@ -57,6 +57,10 @@ organization.
 | [PR Checks](#pr-checks) | `pr-checks.yml` | `pull_request` |
 | [Release](#release) | `release.yml` | `push` to `main` (+ `workflow_dispatch`) |
 
+Dependabot is not a workflow and cannot be shared here; see
+[Dependabot for Dockerfile dependencies](#dependabot-for-dockerfile-dependencies) for the
+per-repository configuration.
+
 ---
 
 ## Sync GitHub Issues to Notion
@@ -301,6 +305,52 @@ The caller must grant `contents`, `issues`, `pull-requests`, `packages`, and `ac
   latest `v*` tag and only (re)builds the image if that tag does not already exist in GHCR.
 - Images are pushed to `ghcr.io/${{ github.repository }}`; the package must allow the
   repository's `GITHUB_TOKEN` to write to it.
+
+---
+
+## Dependabot for Dockerfile dependencies
+
+Dependabot is configured by `.github/dependabot.yml`. GitHub does **not** treat that file as a
+reusable or organization-inherited file: it is not a workflow, so it cannot be called with
+`uses:` and is not inherited from this repository. Each consuming repository must commit its own
+`dependabot.yml`.
+
+To keep Dockerfile base images updated, add this file at the repository root:
+
+```yaml
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+```
+
+Add a second entry when the repository also has a Compose file (`docker-compose.yml` or
+`compose.yaml`):
+
+```yaml
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+```
+
+Notes:
+
+- `docker` covers `Dockerfile` base image tags and digests; `docker-compose` covers service
+  images in Compose files.
+- `directory` is the directory containing the file (`/` is the repository root). Add one entry
+  per directory when Dockerfiles live in several places.
+- Private registries need a `registries:` block with credentials stored as repository or
+  organization secrets.
+- Dependabot only runs from `.github/dependabot.yml` on the repository's default branch.
 
 ---
 
