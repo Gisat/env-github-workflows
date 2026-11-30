@@ -305,6 +305,71 @@ The caller must grant `contents`, `issues`, `pull-requests`, `packages`, and `ac
   latest `v*` tag and only (re)builds the image if that tag does not already exist in GHCR.
 - Images are pushed to `ghcr.io/${{ github.repository }}`; the package must allow the
   repository's `GITHUB_TOKEN` to write to it.
+- For a stack of dependent pull requests that should produce a single release, see
+  [Stacked pull requests with releases (release train)](#stacked-pull-requests-with-releases-release-train).
+
+---
+
+## Stacked pull requests with releases (release train)
+
+Use a release train when a stack of dependent pull requests should produce **one** release, not
+one release per merged layer. The stack targets a long-lived integration branch (for example
+`next` or `release/<name>`) instead of `main`. Nothing triggers a release while layers merge into
+that branch. When the whole train is ready, a single promotion pull request merges the
+integration branch into `main`, and the existing `push` trigger on `main` creates the release.
+
+```text
+feat/ui    → PR #3 (base: feat/api)
+feat/api   → PR #2 (base: feat/core)
+feat/core  → PR #1 (base: next)          ← stack trunk
+next       → promotion PR → main         ← only this merge triggers Release
+```
+
+The [Release](#release) caller stays exactly as shown above:
+`on: push: branches: [main]`. Do not add `pull_request` or other triggers to `release.yml`;
+triggers belong in the caller.
+
+**How to set it up**
+
+1. Create the integration branch from `main` (for example `next`). Protect it like `main` if it
+   must gate merges.
+2. Start the stack with the integration branch as its trunk:
+
+   ```bash
+   gh stack init --base next core
+   ```
+
+   On the GitHub website, create the bottom pull request against `next`; each higher pull request
+   targets the branch below it. Stacks must stay in the same repository; cross-fork stacks are
+   not supported.
+3. Let the layers merge into `next` in order. GitHub evaluates stacked pull requests against the
+   stack base, so configure required reviews, status checks, and CODEOWNERS for `next` (or at
+   least for the promotion pull request).
+4. When the train is complete, open one promotion pull request `next → main` and merge it. That
+   merge is the only event that triggers the Release workflow.
+5. Keep `next` in sync with `main` (merge or rebase `main` into it) so the promotion pull request
+   stays mergeable.
+
+**semantic-release and the promotion merge**
+
+The Release workflow derives the version from the commits that land on `main`:
+
+- **Merge commit or rebase:** the individual conventional commits from the stack land on `main`
+  and are analysed normally.
+- **Squash:** the promotion pull request collapses to one commit on `main`, so its title must be
+  a conventional commit (for example `feat: add …` or `fix: …`). The individual layer commits
+  are collapsed and not analysed.
+
+Use a merge commit or rebase when the stack's `feat`/`fix` history should drive the version bump;
+use squash only when the promotion pull request title fully describes the release.
+
+**Trade-offs**
+
+- Adds an integration branch and a promotion pull request to the process.
+- `next` must be kept current with `main`, otherwise the promotion pull request accumulates
+  conflicts.
+- Only work merged through the promotion pull request is released. A stack merged directly into
+  `main` still triggers a release per merge, because that is what the `push` trigger sees.
 
 ---
 
