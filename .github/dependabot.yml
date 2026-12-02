@@ -1,0 +1,16 @@
+version: 2
+updates:
+  # Keep the actions referenced by the shared workflows current. Dependabot updates
+  # `owner/repo@ref` references, including commit-SHA pins that carry a version comment.
+  # It does not update `docker://` image references; see README.md.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore"
+    groups:
+      github-actions:
+        patterns:
+          - "*"

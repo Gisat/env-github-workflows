@@ -58,8 +58,7 @@ organization.
 | [Release](#release) | `release.yml` | `push` to `main` (+ `workflow_dispatch`) |
 
 Dependabot is not a workflow and cannot be shared here; see
-[Dependabot for Dockerfile dependencies](#dependabot-for-dockerfile-dependencies) for the
-per-repository configuration.
+[Dependabot](#dependabot) for the per-repository configuration.
 
 ---
 
@@ -373,12 +372,33 @@ use squash only when the promotion pull request title fully describes the releas
 
 ---
 
-## Dependabot for Dockerfile dependencies
+## Dependabot
 
 Dependabot is configured by `.github/dependabot.yml`. GitHub does **not** treat that file as a
 reusable or organization-inherited file: it is not a workflow, so it cannot be called with
 `uses:` and is not inherited from this repository. Each consuming repository must commit its own
-`dependabot.yml`.
+`dependabot.yml`. This repository has its own `.github/dependabot.yml` for the actions used by the
+shared workflows.
+
+### GitHub Actions
+
+To keep the `uses:` references in `.github/workflows` updated, add the `github-actions` ecosystem:
+
+```yaml
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+```
+
+Dependabot updates repository actions referenced as `owner/repo@ref`, including commit-SHA pins
+that carry a same-line version comment (for example `actions/checkout@<sha> # v7`). It does
+**not** update `docker://` image references, so a digest-pinned container action such as
+`uses: docker://pragent/pr-agent@sha256:...` must be updated manually or with Renovate.
+
+### Dockerfile dependencies
 
 To keep Dockerfile base images updated, add this file at the repository root:
 
