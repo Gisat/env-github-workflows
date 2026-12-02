@@ -6,6 +6,10 @@ The workflows in `.github/workflows/` are **reusable workflows** (`on: workflow_
 never copied into consuming repositories and never run on their own here. A consuming repository
 adds a small caller workflow that invokes the shared workflow with `uses:`.
 
+New repository? Start with
+[`docs/onboarding-new-repository.md`](docs/onboarding-new-repository.md) for the end-to-end setup
+checklist, including Renovate for dependency updates.
+
 ```
 consuming-repo/.github/workflows/pr-checks.yml   (caller: trigger + permissions + secrets)
                     |
@@ -57,9 +61,8 @@ organization.
 | [PR Checks](#pr-checks) | `pr-checks.yml` | `pull_request` |
 | [Release](#release) | `release.yml` | `push` to `main` (+ `workflow_dispatch`) |
 
-Dependabot is not a workflow and cannot be shared here; see
-[Dependabot for Dockerfile dependencies](#dependabot-for-dockerfile-dependencies) for the
-per-repository configuration.
+Renovate is not a workflow and cannot be shared here; see
+[Renovate](#renovate) for the per-repository configuration.
 
 ---
 
@@ -137,7 +140,11 @@ jobs:
       REQUESTY_API_KEY: ${{ secrets.REQUESTY_API_KEY }}
 ```
 
-**Inputs** — none.
+**Inputs**
+
+| Input | Required | Default | Purpose |
+|-------|----------|---------|---------|
+| `max_inline_threads` | no | `3` | Maximum number of findings reported per review (PR-Agent's `num_max_findings`), which also bounds the inline threads posted. Must be a positive integer; the workflow fails before reviewing otherwise. |
 
 **Secrets**
 
@@ -153,13 +160,32 @@ jobs:
   skip condition read `github.event.pull_request`, which only exist for pull-request events.
 - The caller must grant `contents: read`, `issues: write`, and `pull-requests: write`.
 
+**Self-review.** This repository reviews its own pull requests with
+`.github/workflows/pr-agent-self.yml`, which calls the shared workflow locally. It is the only
+event-triggered workflow in this repository.
+
 **Behaviour to be aware of**
 
 - PRs from forks are skipped (`github.event.pull_request.head.repo.full_name == github.repository`).
 - PRs opened by bots are skipped (`github.event.sender.type != 'Bot'`).
-- The default review step uses Claude Sonnet 5.5 at low effort. If that step fails, a backup step
-  retries with DeepSeek V4.1 Flash 1017 at high effort. Both steps use Grok 4.7 and Kimi K3.1
-  Pro as in-run fallback models.
+- The default review step uses Claude Sonnet 5.5 at medium effort. If that step fails, a backup
+  step retries with DeepSeek V4.1 Flash 1017 at high effort. Both steps use Grok 4.7 and Kimi
+  K3.1 Pro as in-run fallback models.
+- Pushes trigger a full `/review`, not an incremental `/review -i`. Incremental reviews only see
+  the delta since the previous run and produced false positives that claimed surviving code had
+  been removed.
+- Every review posts findings inline. `persistent_inline_comments` fingerprints each finding and
+  `persistent_finding_state` makes the model repeat still-open findings verbatim, so a finding
+  that already has a thread is skipped instead of re-posted on later runs. A genuinely new finding
+  opens a new thread. `max_inline_threads` caps findings per review, and therefore the threads
+  posted.
+- The review policy mirrors the local `/review` command: only security, performance, business
+  logic, deploy safety, duplication, and dead-code tracks; style, naming, formatting, lint-only,
+  and generic refactors are out of scope; findings must be high-confidence with a concrete
+  trigger scenario.
+- Each hunk is sent with up to 40 extra lines of preceding context, and PR-Agent may expand to
+  the enclosing function. Earlier findings are kept in the prompt, and a human-resolved inline
+  thread suppresses the same finding unless the code changes.
 - Model, fallback models, and review thresholds are set through `CONFIG__*`, `PR_REVIEWER__*`
   and `GITHUB_ACTION_CONFIG__*` environment variables in the shared workflow. Adjust
   `CONFIG__MODEL` there if a repository should use a different model.
@@ -373,49 +399,40 @@ use squash only when the promotion pull request title fully describes the releas
 
 ---
 
-## Dependabot for Dockerfile dependencies
+## Renovate
 
-Dependabot is configured by `.github/dependabot.yml`. GitHub does **not** treat that file as a
-reusable or organization-inherited file: it is not a workflow, so it cannot be called with
-`uses:` and is not inherited from this repository. Each consuming repository must commit its own
-`dependabot.yml`.
+Dependency updates are handled by [Renovate](https://docs.renovatebot.com/) through
+`renovate.json` at the repository root. Renovate is not a workflow and is not inherited from this
+repository: each consuming repository installs the Renovate app (or a self-hosted runner) and
+commits its own `renovate.json`. This repository's config keeps the actions and container images
+used by the shared workflows current. For the full new-repository checklist, see
+[`docs/onboarding-new-repository.md`](docs/onboarding-new-repository.md).
 
-To keep Dockerfile base images updated, add this file at the repository root:
+Renovate updates:
 
-```yaml
-version: 2
-updates:
-  - package-ecosystem: docker
-    directory: /
-    schedule:
-      interval: weekly
-```
+- repository actions referenced as `owner/repo@ref`, including commit-SHA pins that carry a
+  same-line version comment (for example `actions/checkout@<sha> # v7`);
+- digest-pinned container actions such as
+  `uses: docker://pragent/pr-agent:0.51.0-github_action@sha256:...`, updating the tag and digest
+  together (Dependabot cannot update `docker://` references);
+- `FROM` images in Dockerfiles and service images in Compose files through its `docker` manager.
 
-Add a second entry when the repository also has a Compose file (`docker-compose.yml` or
-`compose.yaml`):
+Minimal config for a consuming repository:
 
-```yaml
-version: 2
-updates:
-  - package-ecosystem: docker
-    directory: /
-    schedule:
-      interval: weekly
-  - package-ecosystem: docker-compose
-    directory: /
-    schedule:
-      interval: weekly
+```json
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"]
+}
 ```
 
 Notes:
 
-- `docker` covers `Dockerfile` base image tags and digests; `docker-compose` covers service
-  images in Compose files.
-- `directory` is the directory containing the file (`/` is the repository root). Add one entry
-  per directory when Dockerfiles live in several places.
-- Private registries need a `registries:` block with credentials stored as repository or
-  organization secrets.
-- Dependabot only runs from `.github/dependabot.yml` on the repository's default branch.
+- Install the [Mend Renovate app](https://github.com/apps/renovate) (or run Renovate yourself)
+  with permission to open pull requests. A config file alone does nothing.
+- Renovate reads the config from the repository's default branch, so commit `renovate.json` there.
+- Pin `uses:` container references to a tag plus digest, not a bare digest, so Renovate can follow
+  the release line and update both parts together.
 
 ---
 

@@ -1,0 +1,19 @@
+name: PR Agent (self-review)
+
+# Reviews pull requests to this repository with the shared PR Agent workflow. This is the
+# only event-triggered workflow in this repository; see AGENTS.md. REQUESTY_API_KEY must be
+# set as a repository or organization secret.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  review:
+    uses: ./.github/workflows/pr-agent.yml
+    secrets:
+      REQUESTY_API_KEY: ${{ secrets.REQUESTY_API_KEY }}
