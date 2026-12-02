@@ -144,7 +144,7 @@ jobs:
 
 | Input | Required | Default | Purpose |
 |-------|----------|---------|---------|
-| `max_inline_threads` | no | `3` | Maximum number of findings reported per review (PR-Agent's `num_max_findings`), which also bounds the inline threads posted. |
+| `max_inline_threads` | no | `3` | Maximum number of findings reported per review (PR-Agent's `num_max_findings`), which also bounds the inline threads posted. Must be a positive integer; the workflow fails before reviewing otherwise. |
 
 **Secrets**
 

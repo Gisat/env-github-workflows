@@ -6,7 +6,8 @@ on:
       max_inline_threads:
         description: >-
           Maximum number of findings reported per review, which also bounds the inline threads
-          posted. Existing findings are deduplicated across runs, so only new findings open threads.
+          posted. Must be a positive integer. Existing findings are deduplicated across runs, so
+          only new findings open threads.
         required: false
         type: number
         default: 3
@@ -115,6 +116,17 @@ jobs:
       # Renamed from fail_on_tool_errors in v0.51.0; false keeps command failures from failing the job.
       GITHUB_ACTION_CONFIG__FAIL_ON_COMMAND_ERRORS: "false"
     steps:
+      # A zero or fractional cap would reach PR-Agent as num_max_findings: 0 asks the
+      # model for no findings, and a non-integer is not a valid cap. Fail before the
+      # review runs instead of silently posting nothing.
+      - name: Validate max_inline_threads
+        env:
+          MAX_INLINE_THREADS: ${{ inputs.max_inline_threads }}
+        run: |
+          if ! [[ "$MAX_INLINE_THREADS" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::max_inline_threads must be a positive integer (got '$MAX_INLINE_THREADS')"
+            exit 1
+          fi
       # The runtime image is pinned to an immutable digest, not a moving tag. The action
       # wrapper's Dockerfile is only `FROM pragent/pr-agent:github_action`, a rolling tag,
       # so pinning the action ref alone would not pin the code that actually runs. Renovate
