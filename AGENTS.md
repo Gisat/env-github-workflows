@@ -3,14 +3,18 @@
 ## Purpose
 
 This repository is the single source of truth for shared GitHub Actions workflows used by Gisat
-repositories. It is not an application repository and does not run the workflows itself.
+repositories. It is not an application repository. The only workflow that runs here is
+`.github/workflows/pr-agent-self.yml`, which reviews this repository's own pull requests; all other
+workflow execution happens in consuming repositories.
 
 ## Rules
 
-- Workflows are **reusable workflows** (`on: workflow_call`). Consuming repositories call them
-  with `uses:`; never copy a workflow into another repository.
-- Keep every workflow `workflow_call`-only. Do not add `push`, `pull_request`, `schedule`, or
-  `workflow_dispatch` triggers here; triggers belong in the caller workflows.
+- Shared workflows are **reusable workflows** (`on: workflow_call`). Consuming repositories call
+  them with `uses:`; never copy a workflow into another repository.
+- Keep every shared workflow `workflow_call`-only. Do not add `push`, `pull_request`, `schedule`,
+  or `workflow_dispatch` triggers to them; triggers belong in the caller workflows. The single
+  exception is `.github/workflows/pr-agent-self.yml`, the caller that reviews this repository's own
+  pull requests.
 - The `on.workflow_call` inputs and secrets are a public contract. Adding optional inputs is
   safe; renaming or removing them breaks consumers, so document such changes in `README.md`.
 - Never add secret values. Reference them as `${{ secrets.NAME }}` and document the name in
@@ -20,7 +24,8 @@ repositories. It is not an application repository and does not run the workflows
 
 ## Layout
 
-- `.github/workflows/` — the shared reusable workflows.
+- `.github/workflows/` — the shared reusable workflows, plus `pr-agent-self.yml` for this
+  repository's own pull requests.
 - `README.md` — caller examples and per-workflow requirements.
 - `docs/onboarding-new-repository.md` — end-to-end setup checklist for a new consuming repository.
 - `docs/research/` — research notes.

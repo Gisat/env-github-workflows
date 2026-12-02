@@ -38,8 +38,9 @@ Hard rules:
 
 - Never commit secret values. Reference them as `${{ secrets.NAME }}`.
 - Never copy a shared workflow into the target repository.
-- Never add `push`, `pull_request`, `schedule`, or `workflow_dispatch` triggers to
-  `Gisat/env-github-workflows`; triggers belong in the caller.
+- Never add `push`, `pull_request`, `schedule`, or `workflow_dispatch` triggers to the shared
+  workflows in `Gisat/env-github-workflows`; triggers belong in the caller. The one exception is
+  `.github/workflows/pr-agent-self.yml`, which reviews this repository's own pull requests.
 - Do not add `.github/dependabot.yml`. Use Renovate.
 
 ---

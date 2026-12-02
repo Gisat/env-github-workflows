@@ -160,6 +160,10 @@ jobs:
   skip condition read `github.event.pull_request`, which only exist for pull-request events.
 - The caller must grant `contents: read`, `issues: write`, and `pull-requests: write`.
 
+**Self-review.** This repository reviews its own pull requests with
+`.github/workflows/pr-agent-self.yml`, which calls the shared workflow locally. It is the only
+event-triggered workflow in this repository.
+
 **Behaviour to be aware of**
 
 - PRs from forks are skipped (`github.event.pull_request.head.repo.full_name == github.repository`).
