@@ -39,7 +39,7 @@ which adds them. **v0.51.0 is required before enabling auto-approval.**
 | CI | `.github/workflows/pr-checks.yml` | Lint, format check, test, Docker build. |
 | Release | `.github/workflows/release.yml` | semantic-release on push to `main`. |
 | Stacked PRs | `README.md` | Documents `gh stack` / release train (Graphite-style). |
-| Dependabot | `README.md` | Per-repository `dependabot.yml`. |
+| Renovate | `README.md` | Per-repository `renovate.json`. |
 
 Gaps:
 
@@ -270,13 +270,13 @@ If the app token cannot call `GET /user`, set `GITHUB__AGENT_LOGIN=<app-slug>[bo
 Also ensure the bot can dismiss reviews if the ruleset restricts who can dismiss; otherwise it cannot
 withdraw a stale approval.
 
-### 5.7 Bot and Dependabot PRs
+### 5.7 Bot and Renovate PRs
 
 PR-Agent skips bots (`sender.type != 'Bot'`) and its `Human authors` deterministic check fails closed for
-bot authors, so **Dependabot/Renovate PRs will never be auto-approved by PR-Agent**. Handle them separately:
+bot authors, so **Renovate PRs will never be auto-approved by PR-Agent**. Handle them separately:
 
-- `dependabot/fetch-metadata` → auto-merge patch/minor after CI; route major updates to humans.
-- Either add Dependabot to the ruleset bypass list for required approvals (only acceptable if CI and
+- Use Renovate `automerge` for patch/minor after CI; route major updates to humans.
+- Either add the Renovate bot to the ruleset bypass list for required approvals (only acceptable if CI and
   `dependency-review-action` are required), or use a dedicated bot approval for patch/minor.
 - Require dependency review / lockfile checks for all dependency PRs.
 
@@ -290,7 +290,7 @@ bot authors, so **Dependabot/Renovate PRs will never be auto-approved by PR-Agen
 | **T1 — normal** | small feature/fix, ≤100 changed lines, no sensitive paths | CI → PR-Agent → auto-approve/auto-merge |
 | **T2 — sensitive** | `.github/workflows/**`, infra, migrations, auth, secrets, lockfiles, Dockerfiles | No auto-approval; required team reviewer + human |
 | **T3 — large/risky** | >100 changed lines, model risk medium/high, security label, failed/partial review | `needs-human-review` |
-| **T4 — dependency bots** | Dependabot/Renovate patch/minor | Separate bot flow; major → human |
+| **T4 — dependency bots** | Renovate patch/minor | Separate bot flow; major → human |
 
 This is mostly enforced automatically by PR-Agent's deterministic checks; the tiers explain the policy to
 the team.
@@ -322,7 +322,7 @@ the team.
 - Org-level PR-Agent settings repository (`global_settings_repo=pr-agent-settings`) so configuration is
   consistent.
 - GitHub App identity across repositories.
-- Dependabot flow.
+- Renovate flow.
 
 **Phase 3 — Optimise**
 

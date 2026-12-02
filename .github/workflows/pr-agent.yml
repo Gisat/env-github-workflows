@@ -115,11 +115,11 @@ jobs:
       # Renamed from fail_on_tool_errors in v0.51.0; false keeps command failures from failing the job.
       GITHUB_ACTION_CONFIG__FAIL_ON_COMMAND_ERRORS: "false"
     steps:
-      # The runtime image is pinned by digest (immutable) instead of a moving tag. The
-      # action wrapper's Dockerfile is only `FROM pragent/pr-agent:github_action`, a rolling
-      # tag, so pinning the action ref alone would not pin the code that actually runs.
-      # Refresh the digest with:
-      #   docker buildx imagetools inspect pragent/pr-agent:0.51.0-github_action --format '{{.Manifest.Digest}}'
+      # The runtime image is pinned to an immutable digest, not a moving tag. The action
+      # wrapper's Dockerfile is only `FROM pragent/pr-agent:github_action`, a rolling tag,
+      # so pinning the action ref alone would not pin the code that actually runs. Renovate
+      # updates the tag and digest together; to pin manually:
+      #   docker buildx imagetools inspect pragent/pr-agent:<version>-github_action --format '{{.Manifest.Digest}}'
       # Default: best review quality. Requesty IDs are anthropic/claude-sonnet-5-5,
       # xai/grok-4.7 and moonshot/kimi-k3.1-pro; the openai/ prefix is litellm's
       # transport prefix for the OpenAI-compatible Requesty endpoint.
@@ -127,7 +127,7 @@ jobs:
         id: pr_agent_default
         continue-on-error: true
         timeout-minutes: 30
-        uses: docker://pragent/pr-agent@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd # 0.51.0-github_action
+        uses: docker://pragent/pr-agent:0.51.0-github_action@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd
         env:
           CONFIG__MODEL: openai/anthropic/claude-sonnet-5-5
           CONFIG__FALLBACK_MODELS: '["openai/xai/grok-4.7", "openai/moonshot/kimi-k3.1-pro"]'
@@ -144,7 +144,7 @@ jobs:
       - name: "PR Agent (backup: DeepSeek V4.1 Flash)"
         if: ${{ steps.pr_agent_default.outcome == 'failure' }}
         timeout-minutes: 15
-        uses: docker://pragent/pr-agent@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd # 0.51.0-github_action
+        uses: docker://pragent/pr-agent:0.51.0-github_action@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd
         env:
           CONFIG__MODEL: openai/deepseek/deepseek-v4.1-flash-1017
           CONFIG__FALLBACK_MODELS: '["openai/xai/grok-4.7", "openai/moonshot/kimi-k3.1-pro"]'

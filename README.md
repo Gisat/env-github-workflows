@@ -57,8 +57,8 @@ organization.
 | [PR Checks](#pr-checks) | `pr-checks.yml` | `pull_request` |
 | [Release](#release) | `release.yml` | `push` to `main` (+ `workflow_dispatch`) |
 
-Dependabot is not a workflow and cannot be shared here; see
-[Dependabot](#dependabot) for the per-repository configuration.
+Renovate is not a workflow and cannot be shared here; see
+[Renovate](#renovate) for the per-repository configuration.
 
 ---
 
@@ -391,70 +391,39 @@ use squash only when the promotion pull request title fully describes the releas
 
 ---
 
-## Dependabot
+## Renovate
 
-Dependabot is configured by `.github/dependabot.yml`. GitHub does **not** treat that file as a
-reusable or organization-inherited file: it is not a workflow, so it cannot be called with
-`uses:` and is not inherited from this repository. Each consuming repository must commit its own
-`dependabot.yml`. This repository has its own `.github/dependabot.yml` for the actions used by the
-shared workflows.
+Dependency updates are handled by [Renovate](https://docs.renovatebot.com/) through
+`renovate.json` at the repository root. Renovate is not a workflow and is not inherited from this
+repository: each consuming repository installs the Renovate app (or a self-hosted runner) and
+commits its own `renovate.json`. This repository's config keeps the actions and container images
+used by the shared workflows current.
 
-### GitHub Actions
+Renovate updates:
 
-To keep the `uses:` references in `.github/workflows` updated, add the `github-actions` ecosystem:
+- repository actions referenced as `owner/repo@ref`, including commit-SHA pins that carry a
+  same-line version comment (for example `actions/checkout@<sha> # v7`);
+- digest-pinned container actions such as
+  `uses: docker://pragent/pr-agent:0.51.0-github_action@sha256:...`, updating the tag and digest
+  together (Dependabot cannot update `docker://` references);
+- `FROM` images in Dockerfiles and service images in Compose files through its `docker` manager.
 
-```yaml
-version: 2
-updates:
-  - package-ecosystem: github-actions
-    directory: /
-    schedule:
-      interval: weekly
-```
+Minimal config for a consuming repository:
 
-Dependabot updates repository actions referenced as `owner/repo@ref`, including commit-SHA pins
-that carry a same-line version comment (for example `actions/checkout@<sha> # v7`). It does
-**not** update `docker://` image references, so a digest-pinned container action such as
-`uses: docker://pragent/pr-agent@sha256:...` must be updated manually or with Renovate.
-
-### Dockerfile dependencies
-
-To keep Dockerfile base images updated, add this file at the repository root:
-
-```yaml
-version: 2
-updates:
-  - package-ecosystem: docker
-    directory: /
-    schedule:
-      interval: weekly
-```
-
-Add a second entry when the repository also has a Compose file (`docker-compose.yml` or
-`compose.yaml`):
-
-```yaml
-version: 2
-updates:
-  - package-ecosystem: docker
-    directory: /
-    schedule:
-      interval: weekly
-  - package-ecosystem: docker-compose
-    directory: /
-    schedule:
-      interval: weekly
+```json
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended"]
+}
 ```
 
 Notes:
 
-- `docker` covers `Dockerfile` base image tags and digests; `docker-compose` covers service
-  images in Compose files.
-- `directory` is the directory containing the file (`/` is the repository root). Add one entry
-  per directory when Dockerfiles live in several places.
-- Private registries need a `registries:` block with credentials stored as repository or
-  organization secrets.
-- Dependabot only runs from `.github/dependabot.yml` on the repository's default branch.
+- Install the [Mend Renovate app](https://github.com/apps/renovate) (or run Renovate yourself)
+  with permission to open pull requests. A config file alone does nothing.
+- Renovate reads the config from the repository's default branch, so commit `renovate.json` there.
+- Pin `uses:` container references to a tag plus digest, not a bare digest, so Renovate can follow
+  the release line and update both parts together.
 
 ---
 
