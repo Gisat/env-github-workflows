@@ -22,3 +22,5 @@ repositories. It is not an application repository and does not run the workflows
 
 - `.github/workflows/` — the shared reusable workflows.
 - `README.md` — caller examples and per-workflow requirements.
+- `docs/onboarding-new-repository.md` — end-to-end setup checklist for a new consuming repository.
+- `docs/research/` — research notes.

@@ -6,6 +6,10 @@ The workflows in `.github/workflows/` are **reusable workflows** (`on: workflow_
 never copied into consuming repositories and never run on their own here. A consuming repository
 adds a small caller workflow that invokes the shared workflow with `uses:`.
 
+New repository? Start with
+[`docs/onboarding-new-repository.md`](docs/onboarding-new-repository.md) for the end-to-end setup
+checklist, including Renovate for dependency updates.
+
 ```
 consuming-repo/.github/workflows/pr-checks.yml   (caller: trigger + permissions + secrets)
                     |
@@ -397,7 +401,8 @@ Dependency updates are handled by [Renovate](https://docs.renovatebot.com/) thro
 `renovate.json` at the repository root. Renovate is not a workflow and is not inherited from this
 repository: each consuming repository installs the Renovate app (or a self-hosted runner) and
 commits its own `renovate.json`. This repository's config keeps the actions and container images
-used by the shared workflows current.
+used by the shared workflows current. For the full new-repository checklist, see
+[`docs/onboarding-new-repository.md`](docs/onboarding-new-repository.md).
 
 Renovate updates:
 
