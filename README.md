@@ -136,7 +136,11 @@ jobs:
       REQUESTY_API_KEY: ${{ secrets.REQUESTY_API_KEY }}
 ```
 
-**Inputs** — none.
+**Inputs**
+
+| Input | Required | Default | Purpose |
+|-------|----------|---------|---------|
+| `max_inline_threads` | no | `3` | Maximum number of findings reported per review (PR-Agent's `num_max_findings`), which also bounds the inline threads posted. |
 
 **Secrets**
 
@@ -156,9 +160,24 @@ jobs:
 
 - PRs from forks are skipped (`github.event.pull_request.head.repo.full_name == github.repository`).
 - PRs opened by bots are skipped (`github.event.sender.type != 'Bot'`).
-- The default review step uses Claude Sonnet 5.5 at low effort. If that step fails, a backup step
-  retries with DeepSeek V4.1 Flash 1017 at high effort. Both steps use Grok 4.7 and Kimi K3.1
-  Pro as in-run fallback models.
+- The default review step uses Claude Sonnet 5.5 at medium effort. If that step fails, a backup
+  step retries with DeepSeek V4.1 Flash 1017 at high effort. Both steps use Grok 4.7 and Kimi
+  K3.1 Pro as in-run fallback models.
+- Pushes trigger a full `/review`, not an incremental `/review -i`. Incremental reviews only see
+  the delta since the previous run and produced false positives that claimed surviving code had
+  been removed.
+- Every review posts findings inline. `persistent_inline_comments` fingerprints each finding and
+  `persistent_finding_state` makes the model repeat still-open findings verbatim, so a finding
+  that already has a thread is skipped instead of re-posted on later runs. A genuinely new finding
+  opens a new thread. `max_inline_threads` caps findings per review, and therefore the threads
+  posted.
+- The review policy mirrors the local `/review` command: only security, performance, business
+  logic, deploy safety, duplication, and dead-code tracks; style, naming, formatting, lint-only,
+  and generic refactors are out of scope; findings must be high-confidence with a concrete
+  trigger scenario.
+- Each hunk is sent with up to 40 extra lines of preceding context, and PR-Agent may expand to
+  the enclosing function. Earlier findings are kept in the prompt, and a human-resolved inline
+  thread suppresses the same finding unless the code changes.
 - Model, fallback models, and review thresholds are set through `CONFIG__*`, `PR_REVIEWER__*`
   and `GITHUB_ACTION_CONFIG__*` environment variables in the shared workflow. Adjust
   `CONFIG__MODEL` there if a repository should use a different model.
