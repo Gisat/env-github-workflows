@@ -20,7 +20,8 @@ A target repository gets small **caller workflows** that invoke the shared workf
 | Component | File in the target repository | Purpose |
 |---|---|---|
 | PR Checks | `.github/workflows/pr-checks.yml` | lint, format check, test, Docker build |
-| PR Agent | `.github/workflows/pr-agent.yml` | automated pull-request review |
+| PR Agent | `.github/workflows/pr-agent.yml` | automated pull-request review and gated auto-approval |
+| Aider Fix | `.github/workflows/aider-fix.yml` | fixes PR-Agent findings when the `autofix` label is added |
 | Release | `.github/workflows/release.yml` | semantic-release + GHCR image |
 | Issues sync | `.github/workflows/issues-sync.yml` | GitHub issues → Notion |
 | Renovate | `renovate.json` | dependency updates (replaces Dependabot) |
@@ -30,9 +31,13 @@ A target repository gets small **caller workflows** that invoke the shared workf
 1. Confirm the target repository is in the `Gisat` organization and that this repository's
    workflows are accessible to it (step 1).
 2. Create only the caller workflows the repository needs (step 2).
-3. Add the required secrets (step 3) and repository prerequisites (step 4).
-4. Commit `renovate.json` and install the Renovate app (step 5).
-5. Run the verification checklist (step 6).
+3. Add the required secrets (step 3) and repository prerequisites (step 4). For PR Agent this
+   includes `checks: write` and the "Allow GitHub Actions to create and approve pull requests"
+   setting. For Aider Fix it includes the `autofix` label and a push token or GitHub App.
+4. Decide whether to enable PR-Agent auto-approval (default off) and configure branch protection so
+   the approval actually matters.
+5. Commit `renovate.json` and install the Renovate app (step 5).
+6. Run the verification checklist (step 6).
 
 Hard rules:
 
@@ -102,13 +107,24 @@ permissions:
   contents: read
   issues: write
   pull-requests: write
+  checks: write
 
 jobs:
   review:
     uses: Gisat/env-github-workflows/.github/workflows/pr-agent.yml@main
+    # Auto-approval is opt-in. Set auto_approve: true to enable it.
+    # with:
+    #   auto_approve: true
+    #   max_changed_lines: 100
     secrets:
       REQUESTY_API_KEY: ${{ secrets.REQUESTY_API_KEY }}
 ```
+
+Auto-approval requires `checks: write` and the repository or organisation setting **Allow GitHub
+Actions to create and approve pull requests**. It submits an approving review; it does not merge.
+Auto-approval is off by default; set `auto_approve: true` to enable it. By default PR-Agent also
+publishes the `PR Agent - Review` check; set `publish_review_status: false` to hide it. The verdict
+stays in the review summary either way.
 
 ### 2.3 Release
 
@@ -156,6 +172,52 @@ jobs:
       NOTION_USERS_DS: ${{ secrets.NOTION_USERS_DS }}
 ```
 
+### 2.5 Aider Fix (optional)
+
+```yaml
+name: Aider Fix
+
+on:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  fix:
+    if: github.event.label.name == 'autofix'
+    uses: Gisat/env-github-workflows/.github/workflows/aider-fix.yml@main
+    secrets:
+      REQUESTY_API_KEY: ${{ secrets.REQUESTY_API_KEY }}
+      # Recommended. A push made with GITHUB_TOKEN does not trigger PR-Agent to
+      # re-review the fix. Pass a fine-grained PAT or a GitHub App token.
+      AIDER_PUSH_TOKEN: ${{ secrets.AIDER_PUSH_TOKEN }}
+```
+
+- Create an `autofix` label in the repository. Optionally create a `hold` label to block a fix.
+- Add the label after PR-Agent has posted its review. If there are no unresolved findings, the
+  workflow comments and stops.
+- The workflow classifies each unresolved PR-Agent thread. It selects only `SUGGESTION` or
+  `WARNING` findings with a concrete suggestion block, in editable non-protected files. Everything
+  else is left for a human.
+- It rejects fixes that touch protected paths, delete files, change files outside the PR's editable
+  list, or exceed `max-changed-lines`.
+- The PR must be same-repository, non-draft, and human-authored; a bot cannot add the label, and
+  the label must be added by a user with write access.
+- `AIDER_PUSH_TOKEN` is optional but recommended. Without it, the fix is pushed with `GITHUB_TOKEN`
+  and PR-Agent will not re-review it automatically.
+- To use a GitHub App instead, add `with: { use-app-token: true }` and pass `PR_BOT_APP_ID` and
+  `PR_BOT_PRIVATE_KEY`.
+- Set `pr-agent-login` to the exact identity PR-Agent posts as, preferably a dedicated App, so
+  unrelated workflow comments are not treated as findings. The default `pr-agent-marker` requires
+  PR-Agent's hidden inline-comment marker; set it to an empty string only when the PR-Agent version
+  in use does not append markers.
+- The workflow removes the `autofix` label after a legitimate run, so re-add the label to retry. A
+  failed sender permission check leaves the label in place.
+
 ---
 
 ## 3. Secrets
@@ -165,7 +227,10 @@ explicitly (or use `secrets: inherit`).
 
 | Secret | Used by | Purpose |
 |---|---|---|
-| `REQUESTY_API_KEY` | PR Agent | API key for the Requesty router |
+| `REQUESTY_API_KEY` | PR Agent, Aider Fix | API key for the Requesty router |
+| `AIDER_PUSH_TOKEN` | Aider Fix | Fine-grained PAT or GitHub App token used to push the fix and trigger PR-Agent |
+| `PR_BOT_APP_ID` | Aider Fix | GitHub App ID when `use-app-token: true` |
+| `PR_BOT_PRIVATE_KEY` | Aider Fix | GitHub App private key when `use-app-token: true` |
 | `DEPLOY_KEY` | Release | SSH deploy key with write access to the repository |
 | `NOTION_SYNC_APP_ID` | Issues sync | Client ID of the GitHub App used to mint a token |
 | `NOTION_SYNC_APP_KEY` | Issues sync | Private key of that GitHub App |
@@ -174,7 +239,9 @@ explicitly (or use `secrets: inherit`).
 | `NOTION_PROJECT_DS` | Issues sync | Notion data source ID for projects |
 | `NOTION_USERS_DS` | Issues sync | Notion data source ID for users |
 
-`GITHUB_TOKEN` is provided automatically; no secret is needed for it.
+`GITHUB_TOKEN` is provided automatically; no secret is needed for it. PR-Agent auto-approval also
+depends on the repository or organisation setting **Allow GitHub Actions to create and approve pull
+requests**.
 
 Organization-level secrets are **not** automatically visible to a called workflow. Defining them at
 the organization level only makes them readable by the caller repository, so the caller must still
@@ -196,8 +263,48 @@ string, and `required: true` only verifies that the caller passed it, not that i
 ### PR Agent
 
 - Caller triggers on `pull_request`; the shared workflow reads `github.event.pull_request`.
-- Caller grants `contents: read`, `issues: write`, and `pull-requests: write`.
-- PRs from forks and PRs opened by bots are skipped by design.
+- Caller grants `contents: read`, `issues: write`, `pull-requests: write`, and `checks: write`.
+- Enable **Allow GitHub Actions to create and approve pull requests** in the repository or
+  organisation Actions settings. Without it, PR-Agent reviews but cannot submit the approving
+  review. If the organisation forces this off, the shared workflow must be extended to mint a
+  GitHub App token; it currently uses `GITHUB_TOKEN`.
+- Branch protection requires at least one approval and dismisses stale approvals on push. Without
+  a required approval, auto-approval is only a review record.
+- Auto-approval is opt-in (`auto_approve: false` by default). It submits an approval only when the
+  review is full, every file was reviewed, CI is green on the reviewed head, the head is current
+  with its base, all authors are human, no sensitive paths were touched, changed lines are within
+  `max_changed_lines` (default `100`), model risk is `low`, the merge recommendation is
+  `no_concerns_found`, and there are no findings.
+- Auto-approval approves; it does not merge. Enable auto-merge or a merge queue separately.
+- The `hold` label blocks Aider but not PR-Agent by default. To make `hold` stop PR-Agent as well,
+  set `CONFIG__IGNORE_PR_LABELS: '["hold"]'` in the shared workflow or add a policy gate.
+- PR-Agent publishes the `PR Agent - Review` check by default; set `publish_review_status: false` to
+  hide it. Do not require that check unless it is also published on `merge_group`.
+- If **Require conversation resolution** is enabled, note that PR-Agent's own inline threads are not
+  auto-resolved on GitHub yet. Either leave it off, set `PR_REVIEWER__INLINE_KEY_ISSUES=false` in the
+  shared workflow, or add the thread resolver.
+- PRs from forks and PRs opened by bots are skipped by design. A bot push to a human-authored PR is
+  still reviewed, which lets Aider's fix trigger a fresh review.
+
+### Aider Fix
+
+- Create the `autofix` label. Optionally create a `hold` label to block a fix.
+- Caller triggers on `pull_request: labeled` and grants `contents: write`, `issues: write`, and
+  `pull-requests: write`.
+- The PR must be same-repository, non-draft, and human-authored; a bot cannot add the label, and
+  the label must be added by a user with write access.
+- Provide `AIDER_PUSH_TOKEN` (fine-grained PAT or GitHub App token) or use `use-app-token: true`
+  with `PR_BOT_APP_ID` and `PR_BOT_PRIVATE_KEY`, so the push triggers PR-Agent re-review. Without
+  it, the fix is pushed with `GITHUB_TOKEN` and PR-Agent does not re-run.
+- The Requesty key is exposed to the Aider process. Use a dedicated key with a spend cap.
+- Aider can edit only the PR's changed, non-protected files. It rejects protected paths, deletions,
+  files outside the PR's editable list, and diffs above `max-changed-lines` (default `200`).
+- The classifier selects only `SUGGESTION` or `WARNING` findings with a concrete suggestion block,
+  in editable files, with no security/data/deploy/API/concurrency/dependency/performance keywords,
+  no security label, and review effort at most `max-review-effort` (default `3/5`). Everything else
+  is left for a human.
+- Aider does not resolve PR-Agent threads. If conversation resolution is required, old PR-Agent
+  threads can block merge; resolve them manually or add the resolver workflow.
 
 ### Release
 
@@ -311,10 +418,18 @@ After the callers and `renovate.json` are committed:
 3. Open a pull request:
    - PR Checks runs `lint`, `format:check`, `test`, and `docker-build` as configured.
    - PR Agent posts a review. It is skipped for forks and bot-authored PRs by design.
-4. Merge a conventional commit to `main`:
+   - If auto-approval is enabled and the PR is clean and within the gates, PR Agent submits an
+     approving review. Check the `PR Agent - Review` check (or the PR's review status when
+     `publish_review_status: false`).
+4. If Aider Fix is configured, open a PR with a `SUGGESTION` finding in an editable file and add
+   the `autofix` label. Confirm that:
+   - the classification comment lists the selected findings;
+   - Aider pushes a fix commit;
+   - PR Agent re-reviews the new commit.
+5. Merge a conventional commit to `main`:
    - Release creates a `v*` tag, updates `CHANGELOG.md`, and pushes the GHCR image.
-5. Run the Issues sync workflow manually (`workflow_dispatch`) if configured.
-6. After installing Renovate, confirm a Dependency Dashboard issue appears and that Renovate can
+6. Run the Issues sync workflow manually (`workflow_dispatch`) if configured.
+7. After installing Renovate, confirm a Dependency Dashboard issue appears and that Renovate can
    open a PR.
 
 ---
@@ -326,6 +441,15 @@ After the callers and `renovate.json` are committed:
 | `workflow not found` / `not found` on `uses:` | Repository not in `Gisat`, or *Access* in this repository is not set to the organization (step 1). |
 | A secret is empty at runtime | Not set in the target repository, or not passed by the caller; `required: true` only checks that it was passed. |
 | PR Agent does not run | Trigger is not `pull_request`, permissions are missing, or the PR is from a fork/bot. |
+| `PR Agent - Review` check is missing | `publish_review_status` is `false`, or the caller did not grant `checks: write`. |
+| PR Agent cannot read CI status / auto-approval always vetoes | Caller did not grant `checks: write`, or CI on the reviewed head is not green. |
+| PR Agent reviews but never auto-approves | The repository/organisation does not allow GitHub Actions to approve PRs; `checks: write` is missing; the PR has findings, touches a sensitive path, exceeds `max_changed_lines`, has red/stale CI, is not current with base, is a draft, or the review was incremental. |
+| Aider Fix does not run | The `autofix` label is missing or misspelled; the PR is a draft, from a fork, bot-authored, or has `hold`; the caller lacks `contents: write`, `issues: write`, or `pull-requests: write`; the label was added by a bot. |
+| Aider says there are no unresolved findings | PR-Agent has no unresolved inline threads, or `pr-agent-login` does not match the account that posted them. |
+| Aider classifies every finding as `HUMAN` | Check the classification comment: severity is not `SUGGESTION`/`WARNING`, the finding has no concrete suggestion, the file is protected/outside the PR, a risk keyword matched, or review effort exceeds `max-review-effort`. |
+| Aider rejects the fix | The generated change touched a protected path, deleted a file, changed a file outside the PR's editable list, or exceeded `max-changed-lines`. |
+| Aider's push does not trigger PR-Agent | The push used `GITHUB_TOKEN`. Set `AIDER_PUSH_TOKEN` or `use-app-token: true` so the push triggers a new review. |
+| PR cannot merge after Aider fixed the findings | Conversation resolution is required and the old PR-Agent threads are still open. Resolve them, disable inline key issues, or add the thread resolver. |
 | PR Checks fails at `npm ci` | `package-lock.json` is missing or out of date. |
 | PR Checks `lint`/`test` not found | `package.json` scripts are not named exactly `lint`, `format:check`, `test`. |
 | Release does not bump | No conventional commits on `main`, or `.releaserc.json` is missing/invalid. |
@@ -339,7 +463,8 @@ After the callers and `renovate.json` are committed:
 | Workflow | File | Caller trigger | Caller permissions | Inputs | Secrets |
 |---|---|---|---|---|---|
 | PR Checks | `pr-checks.yml` | `pull_request` (+ `merge_group` if queued) | `contents: read`, `actions: write` | `node-version`, `run-lint`, `run-format-check`, `run-test`, `run-docker-build`, `docker-image-tag` | none |
-| PR Agent | `pr-agent.yml` | `pull_request` | `contents: read`, `issues: write`, `pull-requests: write` | `max_inline_threads` (default `3`) | `REQUESTY_API_KEY` |
+| PR Agent | `pr-agent.yml` | `pull_request` | `contents: read`, `issues: write`, `pull-requests: write`, `checks: write` | `max_inline_threads` (default `3`), `auto_approve` (default `false`), `max_changed_lines` (default `100`), `publish_review_status` (default `true`) | `REQUESTY_API_KEY` |
+| Aider Fix | `aider-fix.yml` | `pull_request: labeled` | `contents: write`, `issues: write`, `pull-requests: write` | `model`, `api-base`, `aider-version`, `label`, `pr-agent-login`, `pr-agent-marker` (default `<!-- pr-agent-dedup:`), `max-changed-lines` (default `200`), `max-review-effort` (default `3`), `use-app-token` | `REQUESTY_API_KEY`; optional `AIDER_PUSH_TOKEN`, `PR_BOT_APP_ID`, `PR_BOT_PRIVATE_KEY` |
 | Release | `release.yml` | `push` to `main` (+ `workflow_dispatch`) | `contents`, `issues`, `pull-requests`, `packages`, `actions` write | `node-version` | `DEPLOY_KEY` |
 | Issues sync | `issues-sync.yml` | `schedule` (+ `workflow_dispatch`) | none required | none | `NOTION_SYNC_APP_ID`, `NOTION_SYNC_APP_KEY`, `NOTION_TOKEN`, `NOTION_TASK_DS`, `NOTION_PROJECT_DS`, `NOTION_USERS_DS` |
 
@@ -348,5 +473,7 @@ After the callers and `renovate.json` are committed:
 ## 9. Related documentation
 
 - [`README.md`](../README.md) — per-workflow caller examples, inputs, secrets, and behaviour.
+  - [PR Agent](../README.md#pr-agent), including the auto-approval gates.
+  - [Aider Fix](../README.md#aider-fix), including the autofix classifier.
 - [`docs/research/automated-pr-review-and-merge.md`](research/automated-pr-review-and-merge.md) —
   research on gated auto-approval, rulesets, merge queue, and rollout.

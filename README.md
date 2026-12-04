@@ -58,6 +58,7 @@ organization.
 |----------|------|----------------------------|
 | [Sync GitHub Issues to Notion](#sync-github-issues-to-notion) | `issues-sync.yml` | `schedule` (+ `workflow_dispatch`) |
 | [PR Agent](#pr-agent) | `pr-agent.yml` | `pull_request` |
+| [Aider Fix](#aider-fix) | `aider-fix.yml` | `pull_request` (`labeled`) |
 | [PR Checks](#pr-checks) | `pr-checks.yml` | `pull_request` |
 | [Release](#release) | `release.yml` | `push` to `main` (+ `workflow_dispatch`) |
 
@@ -132,6 +133,7 @@ permissions:
   contents: read
   issues: write
   pull-requests: write
+  checks: write
 
 jobs:
   review:
@@ -145,6 +147,9 @@ jobs:
 | Input | Required | Default | Purpose |
 |-------|----------|---------|---------|
 | `max_inline_threads` | no | `3` | Maximum number of findings reported per review (PR-Agent's `num_max_findings`), which also bounds the inline threads posted. Must be a positive integer; the workflow fails before reviewing otherwise. |
+| `auto_approve` | no | `false` | Submit an approving review when the gated checks pass. Opt-in: set to `true` to enable; keep `false` for review-only or shadow mode. |
+| `max_changed_lines` | no | `100` | Maximum changed lines for auto-approval. Larger pull requests are reviewed but never auto-approved. |
+| `publish_review_status` | no | `true` | Publish the merge recommendation as a separate `PR Agent - Review` check. Set to `false` to hide it; the verdict stays in the review summary either way. |
 
 **Secrets**
 
@@ -158,7 +163,13 @@ jobs:
 
 - The caller must trigger on `pull_request`. The shared workflow's `concurrency` group and its
   skip condition read `github.event.pull_request`, which only exist for pull-request events.
-- The caller must grant `contents: read`, `issues: write`, and `pull-requests: write`.
+- The caller must grant `contents: read`, `issues: write`, `pull-requests: write`, and
+  `checks: write` (needed to publish the `PR Agent - Review` check when enabled, and to read CI
+  status).
+- The repository or organisation must allow **GitHub Actions to create and approve pull requests**
+  (Settings → Actions → General → Workflow permissions). Without it, PR-Agent reviews but cannot
+  submit the approving review. For an organisation-wide GitHub App identity, extend the workflow to
+  mint an App token instead of using `GITHUB_TOKEN`.
 
 **Self-review.** This repository reviews its own pull requests with
 `.github/workflows/pr-agent-self.yml`, which calls the shared workflow locally. It is the only
@@ -167,7 +178,8 @@ event-triggered workflow in this repository.
 **Behaviour to be aware of**
 
 - PRs from forks are skipped (`github.event.pull_request.head.repo.full_name == github.repository`).
-- PRs opened by bots are skipped (`github.event.sender.type != 'Bot'`).
+- PRs opened by bots are skipped (`github.event.pull_request.user.type != 'Bot'`). A bot push to a
+  human-authored PR is still reviewed, which lets Aider's fix trigger a fresh review.
 - The default review step uses Claude Sonnet 5.5 at medium effort. If that step fails, a backup
   step retries with DeepSeek V4.1 Flash 1017 at high effort. Both steps use Grok 4.7 and Kimi
   K3.1 Pro as in-run fallback models.
@@ -191,6 +203,161 @@ event-triggered workflow in this repository.
   `CONFIG__MODEL` there if a repository should use a different model.
 - Reviews run with a 500k-token per-call context. If a diff still exceeds that budget, PR-Agent
   splits it into up to 8 parallel chunk reviews and merges the results instead of dropping files.
+
+**Auto-approval**
+
+When `auto_approve` is true (opt-in), PR-Agent submits an approving review only when all of
+these hold:
+
+- the review is a full review, not an incremental one;
+- every file was reviewed; no chunk failed and no file was truncated;
+- CI on the reviewed head is green;
+- the head is current with its base;
+- all authors are human;
+- no sensitive paths or risky changes were touched;
+- the changed-line count is within `max_changed_lines`;
+- the model risk level is `low`;
+- the merge recommendation is `no_concerns_found`;
+- there are no findings.
+
+The model can veto an approval, but it cannot override a failed deterministic check. The approval
+is withdrawn on every push and granted again only after a clean full re-review.
+
+By default PR-Agent publishes the merge recommendation as a separate `PR Agent - Review` check
+(success for `no_concerns_found`, neutral for `needs_review`, failure for `changes_required`).
+PR-Agent hardcodes that name, so it can look like a duplicate of the `review / pr_agent` Actions
+job; set `publish_review_status: false` to hide it. This repository disables it in
+`pr-agent-self.yml`. The verdict stays in the review summary either way. Auto-approval is off by
+default; set `auto_approve: true` to enable the approving review.
+
+---
+
+## Aider Fix
+
+Applies fixes for PR-Agent review findings when a maintainer adds the `autofix` label. Add the
+label after PR-Agent has posted its review; if there are no inline findings, the workflow comments
+and stops. Aider edits only the pull request's changed, non-protected files; the workflow validates
+the result, commits it, and pushes it back to the PR branch. Review and approval stay with PR-Agent.
+
+**Caller example**
+
+```yaml
+name: Aider Fix
+
+on:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+jobs:
+  fix:
+    if: github.event.label.name == 'autofix'
+    uses: Gisat/env-github-workflows/.github/workflows/aider-fix.yml@main
+    secrets:
+      REQUESTY_API_KEY: ${{ secrets.REQUESTY_API_KEY }}
+      # Optional but recommended. A push made with GITHUB_TOKEN does not trigger new
+      # workflow runs, so PR-Agent would not re-review the fix. Pass a fine-grained PAT
+      # or a GitHub App token here.
+      AIDER_PUSH_TOKEN: ${{ secrets.AIDER_PUSH_TOKEN }}
+```
+
+To use a GitHub App instead of a PAT, add `with: { use-app-token: true }` to the job and pass
+`PR_BOT_APP_ID` and `PR_BOT_PRIVATE_KEY` as secrets.
+
+**Inputs**
+
+| Input | Required | Default | Purpose |
+|-------|----------|---------|---------|
+| `model` | no | `openai/anthropic/claude-sonnet-5-5` | Aider model in litellm form. |
+| `api-base` | no | `https://router.requesty.ai/v1` | OpenAI-compatible API base URL. |
+| `aider-version` | no | `0.86.2` | `aider-chat` version to install. |
+| `label` | no | `autofix` | Label that triggers the fix. |
+| `pr-agent-login` | no | `github-actions[bot]` | Login that authored the PR-Agent findings. Set this when PR-Agent posts as a GitHub App. |
+| `pr-agent-marker` | no | `<!-- pr-agent-dedup:` | Hidden HTML marker a thread must contain to be treated as a PR-Agent finding. Set to an empty string to accept any thread authored by `pr-agent-login`. |
+| `max-changed-lines` | no | `200` | Reject the fix if it changes more lines than this. |
+| `max-review-effort` | no | `3` | Maximum PR-Agent review effort (1-5) that may be autofixed. |
+| `use-app-token` | no | `false` | Mint a GitHub App token from `PR_BOT_APP_ID` and `PR_BOT_PRIVATE_KEY`. |
+
+**Secrets**
+
+| Secret | Required | Purpose |
+|--------|----------|---------|
+| `REQUESTY_API_KEY` | yes | Model API key; passed to Aider as `OPENAI_API_KEY`. |
+| `AIDER_PUSH_TOKEN` | no | Fine-grained PAT or GitHub App token used for push and comments. Recommended so the push triggers PR-Agent. |
+| `PR_BOT_APP_ID` | no | GitHub App ID when `use-app-token: true`. |
+| `PR_BOT_PRIVATE_KEY` | no | GitHub App private key when `use-app-token: true`. |
+
+`GITHUB_TOKEN` is provided automatically and is used as a fallback, but a push made with it does
+not trigger new workflow runs.
+
+**Prerequisites**
+
+- The caller must trigger on `pull_request: labeled`; the shared workflow reads
+  `github.event.pull_request`.
+- The caller must grant `contents: write`, `issues: write`, and `pull-requests: write`.
+- Create an `autofix` label in the repository. Optionally create a `hold` label to block the fix.
+- The PR must be same-repository, non-draft, and not opened or labelled by a bot. The label must be
+  added by a user with write access. A `hold` label blocks the fix.
+- Aider is pinned by the `aider-version` input (default `0.86.2`).
+- Use a dedicated Requesty key with a spend cap. The key is exposed to the Aider process.
+- For `use-app-token: true`, the GitHub App needs Contents, Pull requests, and Issues write.
+
+**Behaviour**
+
+- Reads unresolved PR-Agent review threads authored by `pr-agent-login` that carry the
+  `pr-agent-marker` marker, and classifies each one before writing the selected findings to a
+  temporary findings file.
+- Selects only `SUGGESTION` or `WARNING` findings that contain a concrete suggestion block, in
+  editable non-protected files. CRITICAL, security/auth/data/deploy/API/concurrency findings,
+  non-fix items (tests/docs/refactor), high review effort, and PRs with a security label are routed
+  to humans.
+- Posts the classification table as a PR comment before running Aider.
+- Edits only the PR's changed, non-binary, non-protected files, capped at 40 files.
+- Runs Aider with `--yes-always`, `--no-auto-commits`, `--no-auto-lint`, and `--no-auto-test`.
+- Rejects the fix if it touches a protected path, deletes a file, changes a file outside the
+  PR's editable list, or exceeds `max-changed-lines`.
+- Commits with `fix: address PR-Agent review findings`, pushes to the PR head branch, comments
+  with the diff stat, and removes the `autofix` label.
+- Pins the checkout to the triggering head SHA and aborts without pushing if the PR branch moved
+  during the run, so a concurrent author push is never overwritten.
+- Does not approve, merge, resolve review threads, or run PR code. PR-Agent re-reviews the new
+  commit; a separate thread resolver can clean up outdated PR-Agent threads.
+
+**Autofix suitability**
+
+The classifier is deterministic and conservative. A thread is selected for Aider only when all of
+these hold:
+
+- it is an unresolved thread authored by `pr-agent-login` with the `pr-agent-marker` marker;
+- its path is in the PR's editable, non-protected file list;
+- it is anchored to a line;
+- its severity is `SUGGESTION` or `WARNING` and it contains a concrete `suggestion` block;
+- it has no security, auth, data, deploy, migration, API, concurrency, dependency, or performance
+  keywords;
+- it is not a test/docs/refactor/architecture item;
+- the PR has no security label;
+- the PR's review effort is at most `max-review-effort` (default `3/5`).
+
+Everything else is listed as `HUMAN` in the classification comment and left for a person. The
+classifier is advisory; the protected-path, editable-file, size, and PR-Agent re-review guardrails
+remain the safety boundary.
+
+**Security**
+
+Aider receives the model API key but not the repository write token: the checkout does not persist
+credentials, and the token is supplied only to the push command. Protected paths and size limits
+reduce the blast radius but do not eliminate prompt-injection risk. Set `pr-agent-login` to the
+exact identity PR-Agent posts as, preferably a dedicated App, so unrelated workflow comments are not
+treated as findings. The default `pr-agent-marker` (`<!-- pr-agent-dedup:`) also requires PR-Agent's
+hidden inline-comment marker, so a review thread posted by another workflow that shares the
+`github-actions[bot]` login is not treated as a finding. Set `pr-agent-marker` to an empty string
+only when the PR-Agent version in use does not append markers. Use a dedicated GitHub App or
+fine-grained PAT for the push token, keep `contents: write` scoped to this job, and set a spend cap
+on the Requesty key.
 
 ---
 

@@ -11,6 +11,28 @@ on:
         required: false
         type: number
         default: 3
+      auto_approve:
+        description: >-
+          Submit an approving review when the full review ends with no_concerns_found and every
+          deterministic gate passes. Off by default; set to true to opt in.
+        required: false
+        type: boolean
+        default: false
+      max_changed_lines:
+        description: >-
+          Maximum number of changed lines for auto-approval. Larger pull requests are still
+          reviewed but are never auto-approved.
+        required: false
+        type: number
+        default: 100
+      publish_review_status:
+        description: >-
+          Publish the merge recommendation as a separate "PR Agent - Review" check. On by
+          default to preserve existing behaviour; set to false to avoid a check that looks
+          like a duplicate of the Actions job. The verdict stays in the review summary either way.
+        required: false
+        type: boolean
+        default: true
     secrets:
       REQUESTY_API_KEY:
         required: true
@@ -19,6 +41,7 @@ permissions:
   contents: read
   issues: write
   pull-requests: write
+  checks: write
 
 concurrency:
   group: pr-agent-${{ github.event.pull_request.number }}
@@ -26,7 +49,7 @@ concurrency:
 
 jobs:
   pr_agent:
-    if: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.sender.type != 'Bot' }}
+    if: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -61,6 +84,20 @@ jobs:
       PR_REVIEWER__INLINE_KEY_ISSUES: "true"
       # Cap on findings reported per review (also bounds the inline threads posted).
       PR_REVIEWER__NUM_MAX_FINDINGS: ${{ inputs.max_inline_threads }}
+      # Gated auto-approval. The model can veto an approval but cannot override a failed
+      # deterministic check. Requires a full review, green CI on the reviewed head, a current
+      # head, human authors, no sensitive paths, and a diff within max_changed_lines.
+      # GITHUB_TOKEN can submit the approving review only when the repository or organisation
+      # allows "GitHub Actions to create and approve pull requests".
+      CONFIG__ENABLE_AUTO_APPROVAL: ${{ inputs.auto_approve }}
+      PR_REVIEWER__REQUIRE_MERGE_RECOMMENDATION: "true"
+      PR_REVIEWER__REQUIRE_RISK_ASSESSMENT: "true"
+      # PR-Agent hardcodes the name "PR Agent - Review", which reads as a duplicate of the
+      # Actions job (review / pr_agent), so the caller can opt out. The verdict still appears
+      # in the review summary and still gates auto-approval either way.
+      PR_REVIEWER__PUBLISH_MERGE_RECOMMENDATION_STATUS: ${{ inputs.publish_review_status }}
+      PR_REVIEWER__ENABLE_RISK_CHECKS: "true"
+      PR_REVIEWER__MAX_CHANGED_LINES: ${{ inputs.max_changed_lines }}
       # Only relevant if someone runs `/review -i` manually; push reviews are full reviews.
       PR_REVIEWER__REQUIRE_ALL_THRESHOLDS_FOR_INCREMENTAL_REVIEW: "false"
       PR_REVIEWER__MINIMAL_COMMITS_FOR_INCREMENTAL_REVIEW: "0"
