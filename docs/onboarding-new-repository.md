@@ -20,7 +20,7 @@ A target repository gets small **caller workflows** that invoke the shared workf
 | Component | File in the target repository | Purpose |
 |---|---|---|
 | PR Checks | `.github/workflows/pr-checks.yml` | lint, format check, test, Docker build |
-| PR Agent | `.github/workflows/pr-agent.yml` | automated pull-request review |
+| PR Agent | `.github/workflows/pr-agent.yml` | automated pull-request review and gated auto-approval |
 | Release | `.github/workflows/release.yml` | semantic-release + GHCR image |
 | Issues sync | `.github/workflows/issues-sync.yml` | GitHub issues → Notion |
 | Renovate | `renovate.json` | dependency updates (replaces Dependabot) |
@@ -30,9 +30,13 @@ A target repository gets small **caller workflows** that invoke the shared workf
 1. Confirm the target repository is in the `Gisat` organization and that this repository's
    workflows are accessible to it (step 1).
 2. Create only the caller workflows the repository needs (step 2).
-3. Add the required secrets (step 3) and repository prerequisites (step 4).
-4. Commit `renovate.json` and install the Renovate app (step 5).
-5. Run the verification checklist (step 6).
+3. Add the required secrets (step 3) and repository prerequisites (step 4). For PR Agent this
+   includes `checks: write` and the "Allow GitHub Actions to create and approve pull requests"
+   setting.
+4. Decide whether to enable PR-Agent auto-approval (default off) and configure branch protection so
+   the approval actually matters.
+5. Commit `renovate.json` and install the Renovate app (step 5).
+6. Run the verification checklist (step 6).
 
 Hard rules:
 
@@ -102,13 +106,23 @@ permissions:
   contents: read
   issues: write
   pull-requests: write
+  checks: write
 
 jobs:
   review:
     uses: Gisat/env-github-workflows/.github/workflows/pr-agent.yml@main
+    # Auto-approval is opt-in. Set auto_approve: true to enable it.
+    # with:
+    #   auto_approve: true
+    #   max_changed_lines: 100
     secrets:
       REQUESTY_API_KEY: ${{ secrets.REQUESTY_API_KEY }}
 ```
+
+Auto-approval requires `checks: write` and the repository or organisation setting **Allow GitHub
+Actions to create and approve pull requests**. It submits an approving review; it does not merge.
+Auto-approval is off by default; set `auto_approve: true` to enable it while keeping the review and
+the `PR Agent - Review` check.
 
 ### 2.3 Release
 
@@ -174,7 +188,9 @@ explicitly (or use `secrets: inherit`).
 | `NOTION_PROJECT_DS` | Issues sync | Notion data source ID for projects |
 | `NOTION_USERS_DS` | Issues sync | Notion data source ID for users |
 
-`GITHUB_TOKEN` is provided automatically; no secret is needed for it.
+`GITHUB_TOKEN` is provided automatically; no secret is needed for it. PR-Agent auto-approval also
+depends on the repository or organisation setting **Allow GitHub Actions to create and approve pull
+requests**.
 
 Organization-level secrets are **not** automatically visible to a called workflow. Defining them at
 the organization level only makes them readable by the caller repository, so the caller must still
@@ -196,8 +212,25 @@ string, and `required: true` only verifies that the caller passed it, not that i
 ### PR Agent
 
 - Caller triggers on `pull_request`; the shared workflow reads `github.event.pull_request`.
-- Caller grants `contents: read`, `issues: write`, and `pull-requests: write`.
-- PRs from forks and PRs opened by bots are skipped by design.
+- Caller grants `contents: read`, `issues: write`, `pull-requests: write`, and `checks: write`.
+- Enable **Allow GitHub Actions to create and approve pull requests** in the repository or
+  organisation Actions settings. Without it, PR-Agent reviews but cannot submit the approving
+  review. If the organisation forces this off, the shared workflow must be extended to mint a
+  GitHub App token; it currently uses `GITHUB_TOKEN`.
+- Branch protection requires at least one approval and dismisses stale approvals on push. Without
+  a required approval, auto-approval is only a review record.
+- Auto-approval is opt-in (`auto_approve: false` by default). It submits an approval only when the
+  review is full, every file was reviewed, CI is green on the reviewed head, the head is current
+  with its base, all authors are human, no sensitive paths were touched, changed lines are within
+  `max_changed_lines` (default `100`), model risk is `low`, the merge recommendation is
+  `no_concerns_found`, and there are no findings.
+- Auto-approval approves; it does not merge. Enable auto-merge or a merge queue separately.
+- Do not require the `PR Agent - Review` check unless it is also published on `merge_group`.
+- If **Require conversation resolution** is enabled, note that PR-Agent's own inline threads are not
+  auto-resolved on GitHub yet. Either leave it off, set `PR_REVIEWER__INLINE_KEY_ISSUES=false` in the
+  shared workflow, or add the thread resolver.
+- PRs from forks and PRs opened by bots are skipped by design. A bot push to a human-authored PR is
+  still reviewed.
 
 ### Release
 
@@ -311,6 +344,8 @@ After the callers and `renovate.json` are committed:
 3. Open a pull request:
    - PR Checks runs `lint`, `format:check`, `test`, and `docker-build` as configured.
    - PR Agent posts a review. It is skipped for forks and bot-authored PRs by design.
+   - If auto-approval is enabled and the PR is clean and within the gates, PR Agent submits an
+     approving review. Check the `PR Agent - Review` check and the PR's review status.
 4. Merge a conventional commit to `main`:
    - Release creates a `v*` tag, updates `CHANGELOG.md`, and pushes the GHCR image.
 5. Run the Issues sync workflow manually (`workflow_dispatch`) if configured.
@@ -326,6 +361,8 @@ After the callers and `renovate.json` are committed:
 | `workflow not found` / `not found` on `uses:` | Repository not in `Gisat`, or *Access* in this repository is not set to the organization (step 1). |
 | A secret is empty at runtime | Not set in the target repository, or not passed by the caller; `required: true` only checks that it was passed. |
 | PR Agent does not run | Trigger is not `pull_request`, permissions are missing, or the PR is from a fork/bot. |
+| `PR Agent - Review` check is missing | Caller did not grant `checks: write`. |
+| PR Agent reviews but never auto-approves | The repository/organisation does not allow GitHub Actions to approve PRs; `checks: write` is missing; the PR has findings, touches a sensitive path, exceeds `max_changed_lines`, has red/stale CI, is not current with base, is a draft, or the review was incremental. |
 | PR Checks fails at `npm ci` | `package-lock.json` is missing or out of date. |
 | PR Checks `lint`/`test` not found | `package.json` scripts are not named exactly `lint`, `format:check`, `test`. |
 | Release does not bump | No conventional commits on `main`, or `.releaserc.json` is missing/invalid. |
@@ -339,7 +376,7 @@ After the callers and `renovate.json` are committed:
 | Workflow | File | Caller trigger | Caller permissions | Inputs | Secrets |
 |---|---|---|---|---|---|
 | PR Checks | `pr-checks.yml` | `pull_request` (+ `merge_group` if queued) | `contents: read`, `actions: write` | `node-version`, `run-lint`, `run-format-check`, `run-test`, `run-docker-build`, `docker-image-tag` | none |
-| PR Agent | `pr-agent.yml` | `pull_request` | `contents: read`, `issues: write`, `pull-requests: write` | `max_inline_threads` (default `3`) | `REQUESTY_API_KEY` |
+| PR Agent | `pr-agent.yml` | `pull_request` | `contents: read`, `issues: write`, `pull-requests: write`, `checks: write` | `max_inline_threads` (default `3`), `auto_approve` (default `false`), `max_changed_lines` (default `100`) | `REQUESTY_API_KEY` |
 | Release | `release.yml` | `push` to `main` (+ `workflow_dispatch`) | `contents`, `issues`, `pull-requests`, `packages`, `actions` write | `node-version` | `DEPLOY_KEY` |
 | Issues sync | `issues-sync.yml` | `schedule` (+ `workflow_dispatch`) | none required | none | `NOTION_SYNC_APP_ID`, `NOTION_SYNC_APP_KEY`, `NOTION_TOKEN`, `NOTION_TASK_DS`, `NOTION_PROJECT_DS`, `NOTION_USERS_DS` |
 
@@ -348,5 +385,6 @@ After the callers and `renovate.json` are committed:
 ## 9. Related documentation
 
 - [`README.md`](../README.md) — per-workflow caller examples, inputs, secrets, and behaviour.
+  - [PR Agent](../README.md#pr-agent), including the auto-approval gates.
 - [`docs/research/automated-pr-review-and-merge.md`](research/automated-pr-review-and-merge.md) —
   research on gated auto-approval, rulesets, merge queue, and rollout.
