@@ -516,12 +516,16 @@ jobs:
           git push "https://github.com/${REPO}.git" "HEAD:${BRANCH}"
 
       - name: Comment preparation failed
-        if: ${{ failure() && (steps.files.outcome == 'failure' || steps.findings.outcome == 'failure') }}
+        # Covers failures after the sender check but before a fix is applied or validated, such as
+        # checkout, Python setup, Aider install, or the file/thread collection steps. Failures
+        # after findings are selected are reported by "Reject and clean up" or "Comment branch
+        # moved" instead.
+        if: ${{ failure() && steps.verify.outcome == 'success' && steps.findings.outputs.has_findings != 'true' && steps.commit.outputs.reason != 'branch_moved' }}
         env:
           GH_TOKEN: ${{ steps.select-token.outputs.value }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          gh pr comment "$PR_NUMBER" --body "Aider fix could not run: failed to collect the PR's changed files or classify the PR-Agent findings. See the workflow run for details." || true
+          gh pr comment "$PR_NUMBER" --body "Aider fix could not run: the workflow failed before it could apply or validate a fix (for example while checking out the PR, installing Aider, or collecting and classifying findings). See the workflow run for details." || true
 
       - name: Reject and clean up
         if: ${{ failure() && steps.findings.outputs.has_findings == 'true' && steps.commit.outputs.reason != 'branch_moved' && (steps.files.outcome == 'failure' || steps.aider.outcome == 'failure' || steps.validate.outcome == 'failure' || steps.commit.outcome == 'failure') }}
