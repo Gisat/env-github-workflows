@@ -358,7 +358,9 @@ same `pull_request` workflow and put the review job behind `needs:`; see the
 - A workflow with no run for the head SHA after `start_timeout_seconds` is treated as skipped
   (`conclusion: skipped`) rather than green, so path-filtered or absent workflows do not block the
   review but a caller gating on the output cannot mistake them for passing CI. All named workflows
-  are polled on every tick, so one absent workflow does not delay the others.
+  are polled on every tick, so one absent workflow does not delay the others. If the status query
+  itself fails (for example a wrong workflow file name), the error is logged once and the workflow
+  is still treated as skipped after `start_timeout_seconds`.
 - Name only separate workflow files in `workflows`. Naming the caller file that runs this job makes
   the wait observe its own run, which cannot finish until the review does, so it times out. If the
   checks and the review are jobs in one caller file, use `needs:` on the checks job instead.

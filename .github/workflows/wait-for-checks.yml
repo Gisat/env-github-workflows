@@ -113,6 +113,12 @@ jobs:
             wf_state["$wf"]="PENDING"
           done
 
+          # A failed status query is logged once per workflow so the reason is visible in the job
+          # log instead of being discarded, then handled like "no run yet".
+          declare -A wf_query_warned
+          query_error_file="$(mktemp)"
+          trap 'rm -f "$query_error_file"' EXIT
+
           # Conclusion precedence: success < skipped < unknown < failure. Only ever moves up, so a
           # single failure or timeout is not hidden by a later skipped/successful workflow.
           conclusion="success"
@@ -158,12 +164,19 @@ jobs:
               [ "${wf_state[$wf]}" = "PENDING" ] || continue
 
               # Use the most recent run for this exact commit. A run may not exist yet when the
-              # caller starts both workflows at the same time, so absence is not an error. A
-              # persistent query error (for example a wrong workflow file name, which returns 404)
-              # is treated the same as "no run yet" and becomes skipped after start_timeout_seconds,
-              # so a misconfiguration cannot stall the job for the full timeout_seconds.
+              # caller starts both workflows at the same time, so an empty result (exit 0) is not
+              # an error. A query error (for example a wrong workflow file name, which returns 404)
+              # is logged once, then treated the same as "no run yet" and becomes skipped after
+              # start_timeout_seconds, so a misconfiguration cannot stall the job for the full
+              # timeout_seconds.
               if ! run="$(gh run list --repo "$REPO" --workflow "$wf" --commit "$HEAD_SHA" \
-                --limit 1 --json status,conclusion --jq '.[0] // empty' 2>/dev/null)"; then
+                --limit 1 --json status,conclusion --jq '.[0] // empty' 2>"$query_error_file")"; then
+                if [ "${wf_query_warned[$wf]:-0}" -eq 0 ]; then
+                  wf_query_warned["$wf"]=1
+                  query_error="$(cat "$query_error_file")"
+                  query_error="${query_error//$'\n'/ }"
+                  echo "::warning::Could not query runs of ${wf} for ${HEAD_SHA}: ${query_error:-gh run list failed}"
+                fi
                 run=""
               fi
 
