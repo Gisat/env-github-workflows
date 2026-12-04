@@ -127,21 +127,21 @@ v0.51.0 includes `enable_auto_approval`, `require_merge_recommendation`,
 
 ### 5.2 Enable gated auto-approval in `pr-agent.yml`
 
-Add `checks: write` (needed for the `PR Agent - Review` check run) and these environment variables:
+Add `checks: write` (PR-Agent reads CI check runs for auto-approval) and these environment variables:
 
 ```yaml
 permissions:
   contents: read
   issues: write
   pull-requests: write
-  checks: write            # publish_merge_recommendation_status
+  checks: write            # read CI check runs for auto-approval
 
 env:
   # --- gated auto-approval ---
   CONFIG__ENABLE_AUTO_APPROVAL: "true"
   PR_REVIEWER__REQUIRE_MERGE_RECOMMENDATION: "true"
   PR_REVIEWER__REQUIRE_RISK_ASSESSMENT: "true"
-  PR_REVIEWER__PUBLISH_MERGE_RECOMMENDATION_STATUS: "true"
+  PR_REVIEWER__PUBLISH_MERGE_RECOMMENDATION_STATUS: "true"   # exposed as publish_review_status
   PR_REVIEWER__MAX_CHANGED_LINES: "100"     # host-only; start small
   PR_REVIEWER__ENABLE_RISK_CHECKS: "true"
 
@@ -157,12 +157,13 @@ Notes:
   migrations, `.pr_agent.toml`, and more. If org-specific paths are added, the list **replaces** the
   default, so repeat the defaults or keep them in sync.
 - `publish_merge_recommendation_status` publishes a check named `PR Agent - Review`:
-  - `no_concerns_found` → success
-  - `needs_review` → neutral (does not block)
-  - `changes_required` → failure (blocks if required)
-- **Do not make `PR Agent - Review` a required check** unless it is also published on `merge_group`.
-  A required check that never runs on the merge group will stall the queue. Use required **approvals**
-  as the gate instead.
+  `no_concerns_found` → success, `needs_review` → neutral, `changes_required` → failure. PR-Agent
+  hardcodes that name, so it can look like a duplicate of the Actions job (`review / pr_agent`).
+  The shared workflow exposes it as the `publish_review_status` input (default `true`); this
+  repository sets it to `false`. The verdict stays in the review summary either way.
+- **Do not make `PR Agent - Review` a required check** unless it is also published on
+  `merge_group`. A required check that never runs on the merge group will stall the queue. Use
+  required **approvals** as the gate instead.
 
 ### 5.3 Sequence review after CI (critical)
 
@@ -220,8 +221,9 @@ on:
 
 ### 5.5 Auto-merge and human triage
 
-Add a triage job after PR-Agent (either in `pr-agent.yml` or a small reusable workflow) that reads the
-`PR Agent - Review` check for the PR head SHA:
+With `publish_review_status: true` (the default), add a triage job after PR-Agent (either in
+`pr-agent.yml` or a small reusable workflow) that reads the `PR Agent - Review` check for the PR head
+SHA. When it is `false`, read the verdict from the PR review instead:
 
 - `success` → add `automerge` label, remove `needs-human-review`, arm auto-merge.
 - `neutral` / `failure` / missing → add `needs-human-review`, remove `automerge`, request reviewers, and
@@ -302,8 +304,9 @@ the team.
 **Phase 0 — Shadow (2–4 weeks)**
 
 - Upgrade PR-Agent to v0.51.0.
-- Enable `require_merge_recommendation`, `require_risk_assessment`,
-  `publish_merge_recommendation_status`, `enable_risk_checks`.
+- Enable `require_merge_recommendation`, `require_risk_assessment`, `enable_risk_checks`. Keep
+  `publish_merge_recommendation_status` on only if you need a SHA-scoped check; it is exposed as
+  `publish_review_status` (default `true`).
 - Keep `enable_auto_approval=false`.
 - Add triage labels and compare AI verdicts against human decisions.
 - Measure false negatives (AI said clean, human found a problem).
@@ -353,7 +356,7 @@ the team.
 | Stale approval after a push | "Dismiss stale approvals" ON; PR-Agent withdraws its own approval on push |
 | Bot approves its own PR | GitHub prevents self-approval; use a dedicated bot identity |
 | `GITHUB_TOKEN` cannot approve | Enable the Actions setting or use a GitHub App token |
-| Merge queue stalls | Required checks must run on `merge_group`; do not require `PR Agent - Review` unless it is also published there |
+| Merge queue stalls | Required checks must run on `merge_group`; if `PR Agent - Review` is enabled, do not require it unless it is also published there |
 | Incremental review cannot auto-approve | Use full `/review` on push, or accept manual final review |
 | Review runs before CI | Sequence `review` with `needs: checks` |
 | Label-triggered workflow does not fire | `GITHUB_TOKEN`-created events do not trigger workflows; arm auto-merge directly or use an App token |

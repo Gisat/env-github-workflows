@@ -20,5 +20,8 @@ jobs:
     # changes always need a human approval.
     with:
       auto_approve: false
+      # The tool's hardcoded "PR Agent - Review" check looks like a duplicate of the
+      # review / pr_agent Actions job. Keep only the Actions job for this repository.
+      publish_review_status: false
     secrets:
       REQUESTY_API_KEY: ${{ secrets.REQUESTY_API_KEY }}
