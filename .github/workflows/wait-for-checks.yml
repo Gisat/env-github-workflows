@@ -1,0 +1,204 @@
+name: Wait for PR Checks
+
+# Reusable companion to pr-agent.yml. PR-Agent reads CI once, when it runs, and never
+# re-evaluates when CI finishes, so a pull_request caller that starts PR Agent and PR Checks at
+# the same time cannot auto-approve on the first pass: the gate sees pending and vetoes.
+# Call this workflow before the review job so the review starts after CI completes, without
+# copying a wait loop into every repository.
+#
+# This workflow is not a trigger. Call it from the caller's pull_request workflow:
+#
+#   jobs:
+#     wait-for-checks:
+#       permissions:
+#         actions: read
+#       uses: Gisat/env-github-workflows/.github/workflows/wait-for-checks.yml@main
+#
+#     review:
+#       needs: wait-for-checks
+#       if: ${{ !cancelled() }}
+#       uses: Gisat/env-github-workflows/.github/workflows/pr-agent.yml@main
+on:
+  workflow_call:
+    inputs:
+      workflows:
+        description: >-
+          Comma- or whitespace-separated workflow file names to wait for, for example
+          "pr-checks.yml, codeql.yml". Defaults to pr-checks.yml. Each must be a separate
+          workflow file from the caller that runs this job; naming the caller's own file would
+          wait on its own run. If checks and review share one file, use needs: instead.
+        required: false
+        type: string
+        default: pr-checks.yml
+      timeout_seconds:
+        description: >-
+          Maximum total time to wait for the workflows to complete. The job itself times out at
+          60 minutes, so larger values are not effective.
+        required: false
+        type: number
+        default: 1800
+      start_timeout_seconds:
+        description: >-
+          How long to wait for a workflow run to appear before treating it as skipped. Covers
+          workflows that never start because of path filters or a skipped job.
+        required: false
+        type: number
+        default: 600
+      poll_interval_seconds:
+        description: Seconds between status polls.
+        required: false
+        type: number
+        default: 15
+    outputs:
+      conclusion:
+        description: >-
+          success when every waited-for workflow completed successfully, skipped when at least
+          one never started within start_timeout_seconds (path-filtered or absent), failure when
+          at least one completed with another conclusion, unknown when the wait timed out.
+        value: ${{ jobs.wait.outputs.conclusion }}
+
+# No permissions block: this workflow inherits the calling job's token scopes, so the caller must
+# grant actions: read on the job that calls it. Declaring a scope here would make it a hard
+# requirement for every caller.
+
+jobs:
+  wait:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    outputs:
+      conclusion: ${{ steps.wait.outputs.conclusion }}
+    steps:
+      - name: Wait for workflows to complete
+        id: wait
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          WORKFLOWS: ${{ inputs.workflows }}
+          TIMEOUT_SECONDS: ${{ inputs.timeout_seconds }}
+          START_TIMEOUT_SECONDS: ${{ inputs.start_timeout_seconds }}
+          POLL_INTERVAL_SECONDS: ${{ inputs.poll_interval_seconds }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${HEAD_SHA:-}" ]; then
+            echo "::error::No pull-request head SHA is available. Call this workflow from a pull_request event."
+            exit 1
+          fi
+
+          for name in TIMEOUT_SECONDS START_TIMEOUT_SECONDS POLL_INTERVAL_SECONDS; do
+            value="${!name}"
+            if ! [[ "$value" =~ ^[1-9][0-9]*$ ]]; then
+              echo "::error::${name} must be a positive integer (got '${value}')"
+              exit 1
+            fi
+          done
+          if [ "$START_TIMEOUT_SECONDS" -gt "$TIMEOUT_SECONDS" ]; then
+            START_TIMEOUT_SECONDS="$TIMEOUT_SECONDS"
+          fi
+
+          IFS=$' \t\n' read -r -a workflow_list <<< "${WORKFLOWS//,/ }"
+          if [ "${#workflow_list[@]}" -eq 0 ]; then
+            echo "::error::No workflow names were provided."
+            exit 1
+          fi
+
+          deadline=$((SECONDS + TIMEOUT_SECONDS))
+          start_deadline=$((SECONDS + START_TIMEOUT_SECONDS))
+
+          # Per-workflow state: PENDING until the run completes (SUCCESS/FAILURE) or is treated as
+          # skipped (no run appeared within start_timeout_seconds).
+          declare -A wf_state
+          for wf in "${workflow_list[@]}"; do
+            wf_state["$wf"]="PENDING"
+          done
+
+          # Conclusion precedence: success < skipped < unknown < failure. Only ever moves up, so a
+          # single failure or timeout is not hidden by a later skipped/successful workflow.
+          conclusion="success"
+          set_conclusion() {
+            local new_rank current_rank
+            case "$1" in
+              failure) new_rank=3 ;;
+              unknown) new_rank=2 ;;
+              skipped) new_rank=1 ;;
+              *) new_rank=0 ;;
+            esac
+            case "$conclusion" in
+              failure) current_rank=3 ;;
+              unknown) current_rank=2 ;;
+              skipped) current_rank=1 ;;
+              *) current_rank=0 ;;
+            esac
+            if [ "$new_rank" -gt "$current_rank" ]; then
+              conclusion="$1"
+            fi
+          }
+
+          pending_count() {
+            local n=0 wf
+            for wf in "${workflow_list[@]}"; do
+              if [ "${wf_state[$wf]}" = "PENDING" ]; then
+                n=$((n + 1))
+              fi
+            done
+            echo "$n"
+          }
+
+          # Poll every still-pending workflow on each tick rather than one workflow to completion at
+          # a time, so an absent or path-filtered workflow cannot delay observation of the others.
+          while [ "$(pending_count)" -gt 0 ]; do
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::warning::Timed out after ${TIMEOUT_SECONDS}s waiting for CI; continuing without a full verdict."
+              set_conclusion unknown
+              break
+            fi
+
+            for wf in "${workflow_list[@]}"; do
+              [ "${wf_state[$wf]}" = "PENDING" ] || continue
+
+              # Use the most recent run for this exact commit. A run may not exist yet when the
+              # caller starts both workflows at the same time, so absence is not an error. A
+              # persistent query error (for example a wrong workflow file name, which returns 404)
+              # is treated the same as "no run yet" and becomes skipped after start_timeout_seconds,
+              # so a misconfiguration cannot stall the job for the full timeout_seconds.
+              if ! run="$(gh run list --repo "$REPO" --workflow "$wf" --commit "$HEAD_SHA" \
+                --limit 1 --json status,conclusion --jq '.[0] // empty' 2>/dev/null)"; then
+                run=""
+              fi
+
+              if [ -z "$run" ]; then
+                if [ "$SECONDS" -ge "$start_deadline" ]; then
+                  echo "::warning::No run of ${wf} appeared for ${HEAD_SHA} within ${START_TIMEOUT_SECONDS}s; treating it as skipped."
+                  wf_state["$wf"]="SKIPPED"
+                  set_conclusion skipped
+                else
+                  echo "${wf} has not started for ${HEAD_SHA}; waiting..."
+                fi
+                continue
+              fi
+
+              status="$(jq -r '.status' <<< "$run")"
+              run_conclusion="$(jq -r '.conclusion // ""' <<< "$run")"
+              if [ "$status" = "completed" ]; then
+                echo "${wf} completed with conclusion '${run_conclusion}'."
+                if [ "$run_conclusion" = "success" ]; then
+                  wf_state["$wf"]="SUCCESS"
+                else
+                  wf_state["$wf"]="FAILURE"
+                  set_conclusion failure
+                fi
+              else
+                echo "${wf} is ${status}; waiting..."
+              fi
+            done
+
+            if [ "$(pending_count)" -eq 0 ]; then
+              break
+            fi
+            sleep "$POLL_INTERVAL_SECONDS"
+          done
+
+          # A failed or timed-out wait is not a hard failure: the review should still run, and
+          # PR-Agent's CI gate vetoes auto-approval on red or pending CI.
+          echo "conclusion=${conclusion}" >> "$GITHUB_OUTPUT"
