@@ -127,14 +127,17 @@ v0.51.0 includes `enable_auto_approval`, `require_merge_recommendation`,
 
 ### 5.2 Enable gated auto-approval in `pr-agent.yml`
 
-Add `checks: write` (PR-Agent reads CI check runs for auto-approval) and these environment variables:
+Add `checks: read` and `statuses: read` for auto-approval (`checks: write` when also publishing the
+review check, as below; PR-Agent reads CI through both the check-runs and the combined commit-status
+API) and these environment variables:
 
 ```yaml
 permissions:
   contents: read
   issues: write
   pull-requests: write
-  checks: write            # read CI check runs for auto-approval
+  checks: write            # publish the review check; also covers the CI read
+  statuses: read           # read the combined commit status (403 without it)
 
 env:
   # --- gated auto-approval ---
@@ -263,10 +266,11 @@ Without it, GitHub returns `GitHub Actions is not permitted to approve pull requ
 repositories the organisation may force this off, and fork PRs get a read-only token anyway.
 
 **Option B — recommended for organisation-wide:** create a dedicated GitHub App (`gisat-pr-bot`) with
-`contents: read`, `pull-requests: write`, `checks: write`, `issues: write`, mint a token with
-`actions/create-github-app-token`, and pass it as `GITHUB_TOKEN` to PR-Agent. This is attributable,
-revocable, independent of the repository setting, and works across repositories. Add optional secrets
-`PR_BOT_APP_ID` / `PR_BOT_PRIVATE_KEY` to the shared workflow contract and document them in `README.md`.
+`contents: read`, `pull-requests: write`, `checks: write`, `commit statuses: read`, `issues: write`,
+mint a token with `actions/create-github-app-token`, and pass it as `GITHUB_TOKEN` to PR-Agent. This
+is attributable, revocable, independent of the repository setting, and works across repositories.
+Add optional secrets `PR_BOT_APP_ID` / `PR_BOT_PRIVATE_KEY` to the shared workflow contract and
+document them in `README.md`.
 
 If the app token cannot call `GET /user`, set `GITHUB__AGENT_LOGIN=<app-slug>[bot]`.
 
@@ -383,8 +387,8 @@ the team.
 ## 11. Concrete next actions
 
 1. Upgrade `pr-agent.yml` to `the-pr-agent/pr-agent@v0.51.0` — done; now pinned by runtime image digest.
-2. Add `checks: write` (only for callers that opt into auto-approval or the review-status check) and
-   the gated auto-approval environment variables.
+2. Add `checks: read` and `statuses: read` for auto-approval, `checks: write` for the review-status
+   check, and the gated auto-approval environment variables.
 3. Change push review from `/review -i` to `/review` (or accept manual final approval) — done;
    push reviews are now full reviews.
 4. Sequence `review` after `checks` in every caller.

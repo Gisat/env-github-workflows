@@ -33,8 +33,9 @@ A target repository gets small **caller workflows** that invoke the shared workf
 2. Create only the caller workflows the repository needs (step 2).
 3. Add the required secrets (step 3) and repository prerequisites (step 4). For PR Agent this
    includes the "Allow GitHub Actions to create and approve pull requests" setting; add
-   `checks: write` only if auto-approval or the review-status check is enabled. For Aider Fix it
-   includes the `autofix` label and a push token or GitHub App.
+   `checks: write` if the review-status check is enabled, and `checks: read` plus
+   `statuses: read` if auto-approval is enabled. For Aider Fix it includes the `autofix` label and
+   a push token or GitHub App.
 4. Decide whether to enable PR-Agent auto-approval (default off) and configure branch protection so
    the approval actually matters.
 5. Commit `renovate.json` and install the Renovate app (step 5).
@@ -120,17 +121,22 @@ jobs:
       REQUESTY_API_KEY: ${{ secrets.REQUESTY_API_KEY }}
 ```
 
-The three base scopes are enough for a plain review. Add `checks: write` to the caller's
-`permissions` only when enabling `auto_approve` or `publish_review_status`; the shared workflow
-inherits the token scopes from the job that calls it rather than declaring its own. Grant only the
-scopes PR-Agent needs, and set them on the calling job.
+The three base scopes are enough for a plain review. The shared workflow inherits the token scopes
+from the job that calls it rather than declaring its own. Add `checks: read` and `statuses: read`
+when enabling `auto_approve`; add `checks: write` when enabling `publish_review_status` (write also
+covers the auto-approval read). An explicit `permissions:` block sets every unlisted scope to
+`none`, so omitting `statuses` makes PR-Agent's combined commit-status call fail with
+`403 Resource not accessible by integration`; the CI gate then reports `status unavailable` and
+auto-approval is vetoed. Grant only the scopes PR-Agent needs, and set them on the calling job.
 
-Auto-approval requires `checks: write` and the repository or organisation setting **Allow GitHub
-Actions to create and approve pull requests**. It submits an approving review; it does not merge.
-Auto-approval is off by default; set `auto_approve: true` to enable it. Publishing the
-`PR Agent - Review` check is also opt-in (`publish_review_status: true`, plus `checks: write`).
+Auto-approval requires `checks: read`, `statuses: read`, and the repository or organisation setting
+**Allow GitHub Actions to create and approve pull requests**. It submits an approving review; it
+does not merge. Auto-approval is off by default; set `auto_approve: true` to enable it. Publishing
+the `PR Agent - Review` check is also opt-in (`publish_review_status: true`, plus `checks: write`).
 When either feature is enabled the verdict also appears in the review summary; with both off, the
-review has no merge recommendation.
+review has no merge recommendation. PR-Agent treats an in-progress check run as `pending` and does
+not re-evaluate when CI finishes, so the review must run after CI completes (for example on
+`workflow_run`/`check_suite: completed`) for auto-approval to succeed on the first pass.
 
 ### 2.3 Release
 
@@ -269,9 +275,9 @@ string, and `required: true` only verifies that the caller passed it, not that i
 ### PR Agent
 
 - Caller triggers on `pull_request`; the shared workflow reads `github.event.pull_request`.
-- Caller grants `contents: read`, `issues: write`, and `pull-requests: write`. Add `checks: write`
-  only when enabling `auto_approve` or `publish_review_status`; the shared workflow inherits the
-  calling job's permissions.
+- Caller grants `contents: read`, `issues: write`, and `pull-requests: write`. Add `checks: read`
+  and `statuses: read` when enabling `auto_approve`, and add `checks: write` when enabling
+  `publish_review_status`; the shared workflow inherits the calling job's permissions.
 - Enable **Allow GitHub Actions to create and approve pull requests** in the repository or
   organisation Actions settings. Without it, PR-Agent reviews but cannot submit the approving
   review. If the organisation forces this off, the shared workflow must be extended to mint a
@@ -450,8 +456,8 @@ After the callers and `renovate.json` are committed:
 | A secret is empty at runtime | Not set in the target repository, or not passed by the caller; `required: true` only checks that it was passed. |
 | PR Agent does not run | Trigger is not `pull_request`, permissions are missing, or the PR is from a fork/bot. |
 | `PR Agent - Review` check is missing | `publish_review_status` is `false` (the default), or the caller did not grant `checks: write`. |
-| PR Agent cannot read CI status / auto-approval always vetoes | Caller did not grant `checks: write`, or CI on the reviewed head is not green. |
-| PR Agent reviews but never auto-approves | The repository/organisation does not allow GitHub Actions to approve PRs; `checks: write` is missing; the PR has findings, touches a sensitive path, exceeds `max_changed_lines`, has red/stale CI, is not current with base, is a draft, or the review was incremental. |
+| PR Agent cannot read CI status / auto-approval always vetoes | Caller did not grant `checks: read` and `statuses: read`, or CI on the reviewed head is not green. A missing `statuses` scope surfaces as `403 Resource not accessible by integration` and a `status unavailable` CI gate. |
+| PR Agent reviews but never auto-approves | The repository/organisation does not allow GitHub Actions to approve PRs; `checks: read` or `statuses: read` is missing; CI was still running when the review executed (PR-Agent does not re-evaluate on CI completion); the PR has findings, touches a sensitive path, exceeds `max_changed_lines`, has red/stale CI, is not current with base, is a draft, or the review was incremental. |
 | Aider Fix does not run | The `autofix` label is missing or misspelled; the PR is a draft, from a fork, bot-authored, or has `hold`; the caller lacks `contents: write`, `issues: write`, or `pull-requests: write`; the label was added by a bot. |
 | Aider says there are no unresolved findings | PR-Agent has no unresolved inline threads, or `pr-agent-login` does not match the account that posted them. |
 | Aider classifies every finding as `HUMAN` | Check the classification comment: severity is not `SUGGESTION`/`WARNING`, the finding has no concrete suggestion, the file is protected/outside the PR, a risk keyword matched, or review effort exceeds `max-review-effort`. |
@@ -471,7 +477,7 @@ After the callers and `renovate.json` are committed:
 | Workflow | File | Caller trigger | Caller permissions | Inputs | Secrets |
 |---|---|---|---|---|---|
 | PR Checks | `pr-checks.yml` | `pull_request` (+ `merge_group` if queued) | `contents: read`, `actions: write` | `node-version`, `run-lint`, `run-format-check`, `run-test`, `run-docker-build`, `docker-image-tag` | none |
-| PR Agent | `pr-agent.yml` | `pull_request` | `contents: read`, `issues: write`, `pull-requests: write` (add `checks: write` for `auto_approve` or `publish_review_status`) | `max_inline_threads` (default `3`), `auto_approve` (default `false`), `max_changed_lines` (default `100`), `publish_review_status` (default `false`) | `REQUESTY_API_KEY` |
+| PR Agent | `pr-agent.yml` | `pull_request` | `contents: read`, `issues: write`, `pull-requests: write` (add `checks: read` and `statuses: read` for `auto_approve`, plus `checks: write` for `publish_review_status`) | `max_inline_threads` (default `3`), `auto_approve` (default `false`), `max_changed_lines` (default `100`), `publish_review_status` (default `false`) | `REQUESTY_API_KEY` |
 | Aider Fix | `aider-fix.yml` | `pull_request: labeled` | `contents: write`, `issues: write`, `pull-requests: write` | `model`, `api-base`, `aider-version`, `label`, `pr-agent-login`, `pr-agent-marker` (default `<!-- pr-agent-dedup:`), `max-changed-lines` (default `200`), `max-review-effort` (default `3`), `use-app-token` | `REQUESTY_API_KEY`; optional `AIDER_PUSH_TOKEN`, `PR_BOT_APP_ID`, `PR_BOT_PRIVATE_KEY` |
 | Release | `release.yml` | `push` to `main` (+ `workflow_dispatch`) | `contents`, `issues`, `pull-requests`, `packages`, `actions` write | `node-version` | `DEPLOY_KEY` |
 | Issues sync | `issues-sync.yml` | `schedule` (+ `workflow_dispatch`) | none required | none | `NOTION_SYNC_APP_ID`, `NOTION_SYNC_APP_KEY`, `NOTION_TOKEN`, `NOTION_TASK_DS`, `NOTION_PROJECT_DS`, `NOTION_USERS_DS` |
