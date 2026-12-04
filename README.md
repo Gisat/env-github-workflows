@@ -316,6 +316,8 @@ not trigger new workflow runs.
   PR's editable list, or exceeds `max-changed-lines`.
 - Commits with `fix: address PR-Agent review findings`, pushes to the PR head branch, comments
   with the diff stat, and removes the `autofix` label.
+- Pins the checkout to the triggering head SHA and aborts without pushing if the PR branch moved
+  during the run, so a concurrent author push is never overwritten.
 - Does not approve, merge, resolve review threads, or run PR code. PR-Agent re-reviews the new
   commit; a separate thread resolver can clean up outdated PR-Agent threads.
 
@@ -340,10 +342,11 @@ remain the safety boundary.
 
 **Security**
 
-The Aider process receives a repository-scoped write token and the model API key. Protected paths
-and size limits reduce the blast radius but do not eliminate prompt-injection risk. Use a dedicated
-GitHub App or fine-grained PAT, keep `contents: write` scoped to this job, and set a spend cap on
-the Requesty key.
+Aider receives the model API key but not the repository write token: the checkout does not persist
+credentials, and the token is supplied only to the push command. Protected paths and size limits
+reduce the blast radius but do not eliminate prompt-injection risk. Use a dedicated GitHub App or
+fine-grained PAT, keep `contents: write` scoped to this job, and set a spend cap on the Requesty
+key.
 
 ---
 

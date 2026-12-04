@@ -131,13 +131,15 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ github.event.pull_request.head.repo.full_name }}
-          ref: ${{ github.event.pull_request.head.ref }}
+          # Pin the exact commit from the label event so the diff and the later
+          # fast-forward check are deterministic.
+          ref: ${{ github.event.pull_request.head.sha }}
           token: ${{ steps.select-token.outputs.value }}
-          # Full commit graph is required for the three-dot base...head diff; a partial
-          # clone avoids downloading every blob up front.
+          # Full commit graph is required for the three-dot base...head diff.
           fetch-depth: 0
-          filter: blob:none
-          persist-credentials: true
+          # Do not leave the write token in .git/config: Aider runs in this checkout and
+          # must not be able to read it. The push step supplies the token per command.
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -157,6 +159,7 @@ jobs:
           ALL_FILES: ${{ runner.temp }}/all-files.txt
         run: |
           set -euo pipefail
+          echo "orig_head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           git diff --numstat --no-renames --diff-filter=AM "$BASE_SHA...HEAD" | awk '$1 != "-" {print $3}' > "$ALL_FILES"
           grep -vE "$PROTECTED_PATHS" "$ALL_FILES" | head -n 40 > "$ALLOWED_FILE" || true
           if [ -s "$ALLOWED_FILE" ]; then
@@ -188,6 +191,8 @@ jobs:
           set -euo pipefail
           OWNER="${REPO%%/*}"
           REPO_NAME="${REPO#*/}"
+          # The GraphQL variables are expanded by the API, not the shell.
+          # shellcheck disable=SC2016
           gh api graphql --paginate \
             -f query='
               query($owner: String!, $repo: String!, $pr: Int!, $endCursor: String) {
@@ -413,18 +418,29 @@ jobs:
         env:
           MAX_CHANGED_LINES: ${{ inputs.max-changed-lines }}
           ALLOWED_FILE: ${{ runner.temp }}/allowed-files.txt
+          ORIG_HEAD_SHA: ${{ steps.files.outputs.orig_head }}
         run: |
           set -euo pipefail
           rm -f .aider.chat.history.md .aider.input.history
           rm -rf .aider.tags.cache*
+          # Aider is told not to commit; reject the run if HEAD moved anyway so a commit
+          # made inside Aider cannot bypass the checks below.
+          if [ "$(git rev-parse HEAD)" != "$ORIG_HEAD_SHA" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "::error::HEAD moved during the Aider run; rejecting the fix."
+            exit 1
+          fi
           if [ -z "$(git status --porcelain)" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "Aider made no changes."
             exit 0
           fi
           git add -A
-          CHANGED="$(git diff --cached --name-only)"
-          if [ -n "$(git diff --cached --diff-filter=D --name-only)" ]; then
+          # Diff against the pre-Aider commit, not the index's HEAD, so the checks cover
+          # everything that would be pushed. Ignored files are never staged by `git add
+          # -A`, so they cannot reach the commit.
+          CHANGED="$(git diff --cached --name-only "$ORIG_HEAD_SHA")"
+          if [ -n "$(git diff --cached --diff-filter=D --name-only "$ORIG_HEAD_SHA")" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "::error::Aider deleted a file; rejecting the fix."
             exit 1
@@ -442,7 +458,7 @@ jobs:
             echo "::error::Aider changed a protected path; rejecting the fix."
             exit 1
           fi
-          TOTAL="$(git diff --cached --numstat | awk '$1 != "-" {a+=$1; d+=$2} END {print a+d+0}')"
+          TOTAL="$(git diff --cached --numstat "$ORIG_HEAD_SHA" | awk '$1 != "-" {a+=$1; d+=$2} END {print a+d+0}')"
           if [ "$TOTAL" -gt "$MAX_CHANGED_LINES" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "::error::Aider changed $TOTAL lines, above the $MAX_CHANGED_LINES limit; rejecting the fix."
@@ -463,16 +479,31 @@ jobs:
         if: ${{ steps.validate.outputs.changed == 'true' }}
         env:
           GH_TOKEN: ${{ steps.select-token.outputs.value }}
+          REPO: ${{ github.repository }}
           BRANCH: ${{ github.event.pull_request.head.ref }}
+          ORIG_HEAD_SHA: ${{ steps.files.outputs.orig_head }}
         run: |
           set -euo pipefail
           git config user.name "aider-bot"
           git config user.email "aider-bot@users.noreply.github.com"
           git commit -m "fix: address PR-Agent review findings"
-          git push origin "HEAD:$BRANCH"
+          # The checkout has no persisted credentials. Supply the token to these two
+          # commands only, through git's environment config, so it never lands in
+          # .git/config.
+          AUTH_HEADER="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0="http.https://github.com/.extraheader"
+          export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${AUTH_HEADER}"
+          REMOTE_HEAD="$(git ls-remote "https://github.com/${REPO}.git" "refs/heads/${BRANCH}" | cut -f1)"
+          if [ "$REMOTE_HEAD" != "$ORIG_HEAD_SHA" ]; then
+            echo "::error::The PR branch moved while Aider was running (remote ${REMOTE_HEAD:-missing}, expected $ORIG_HEAD_SHA); refusing to push."
+            echo "reason=branch_moved" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          git push "https://github.com/${REPO}.git" "HEAD:${BRANCH}"
 
       - name: Reject and clean up
-        if: ${{ failure() && steps.findings.outputs.has_findings == 'true' && (steps.files.outcome == 'failure' || steps.aider.outcome == 'failure' || steps.validate.outcome == 'failure' || steps.commit.outcome == 'failure') }}
+        if: ${{ failure() && steps.findings.outputs.has_findings == 'true' && steps.commit.outputs.reason != 'branch_moved' && (steps.files.outcome == 'failure' || steps.aider.outcome == 'failure' || steps.validate.outcome == 'failure' || steps.commit.outcome == 'failure') }}
         env:
           GH_TOKEN: ${{ steps.select-token.outputs.value }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -480,6 +511,14 @@ jobs:
           git reset --hard || true
           git clean -fd || true
           gh pr comment "$PR_NUMBER" --body "Aider fix rejected: the generated change touched a protected path, deleted a file, changed a file outside the PR's editable list, exceeded the size limit, or Aider failed. No commit was pushed." || true
+
+      - name: Comment branch moved
+        if: ${{ failure() && steps.commit.outputs.reason == 'branch_moved' }}
+        env:
+          GH_TOKEN: ${{ steps.select-token.outputs.value }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh pr comment "$PR_NUMBER" --body "Aider fix not pushed: the PR branch changed while Aider was running. Re-add the \`autofix\` label to retry on the new head." || true
 
       - name: Comment result
         if: ${{ success() && steps.validate.outputs.changed == 'true' && steps.commit.outcome == 'success' }}
