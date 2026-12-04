@@ -159,7 +159,7 @@ PR-Agent, which processes untrusted PR text.
 |-------|----------|---------|---------|
 | `max_inline_threads` | no | `3` | Maximum number of findings reported per review (PR-Agent's `num_max_findings`), which also bounds the inline threads posted. Must be a positive integer; the workflow fails before reviewing otherwise. |
 | `auto_approve` | no | `false` | Submit an approving review when the gated checks pass. Opt-in: set to `true` to enable; keep `false` for review-only or shadow mode. Also call [`wait-for-checks.yml`](#wait-for-pr-checks) before the review so CI has finished. |
-| `max_changed_lines` | no | `100` | Maximum changed lines for auto-approval. Larger pull requests are reviewed but never auto-approved. |
+| `max_changed_lines` | no | `300` | Maximum changed lines for auto-approval. Larger pull requests are reviewed but never auto-approved. |
 | `publish_review_status` | no | `false` | Publish the merge recommendation as a separate `PR Agent - Review` check. Opt-in: set to `true` and grant `checks: write`. When enabled, the verdict is also shown in the review summary. |
 
 > **Upgrade note:** `publish_review_status` previously defaulted to `true`. It now defaults to

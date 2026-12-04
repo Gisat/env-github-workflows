@@ -26,7 +26,7 @@ on:
           reviewed but are never auto-approved.
         required: false
         type: number
-        default: 100
+        default: 300
       publish_review_status:
         description: >-
           Publish the merge recommendation as a separate "PR Agent - Review" check. Off by
