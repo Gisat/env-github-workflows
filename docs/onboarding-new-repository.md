@@ -212,7 +212,9 @@ jobs:
 - To use a GitHub App instead, add `with: { use-app-token: true }` and pass `PR_BOT_APP_ID` and
   `PR_BOT_PRIVATE_KEY`.
 - Set `pr-agent-login` to the exact identity PR-Agent posts as, preferably a dedicated App, so
-  unrelated workflow comments are not treated as findings.
+  unrelated workflow comments are not treated as findings. The default `pr-agent-marker` requires
+  PR-Agent's hidden inline-comment marker; set it to an empty string only when the PR-Agent version
+  in use does not append markers.
 - The workflow removes the `autofix` label after a legitimate run, so re-add the label to retry. A
   failed sender permission check leaves the label in place.
 
@@ -462,7 +464,7 @@ After the callers and `renovate.json` are committed:
 |---|---|---|---|---|---|
 | PR Checks | `pr-checks.yml` | `pull_request` (+ `merge_group` if queued) | `contents: read`, `actions: write` | `node-version`, `run-lint`, `run-format-check`, `run-test`, `run-docker-build`, `docker-image-tag` | none |
 | PR Agent | `pr-agent.yml` | `pull_request` | `contents: read`, `issues: write`, `pull-requests: write`, `checks: write` | `max_inline_threads` (default `3`), `auto_approve` (default `false`), `max_changed_lines` (default `100`), `publish_review_status` (default `true`) | `REQUESTY_API_KEY` |
-| Aider Fix | `aider-fix.yml` | `pull_request: labeled` | `contents: write`, `issues: write`, `pull-requests: write` | `model`, `api-base`, `aider-version`, `label`, `pr-agent-login`, `max-changed-lines` (default `200`), `max-review-effort` (default `3`), `use-app-token` | `REQUESTY_API_KEY`; optional `AIDER_PUSH_TOKEN`, `PR_BOT_APP_ID`, `PR_BOT_PRIVATE_KEY` |
+| Aider Fix | `aider-fix.yml` | `pull_request: labeled` | `contents: write`, `issues: write`, `pull-requests: write` | `model`, `api-base`, `aider-version`, `label`, `pr-agent-login`, `pr-agent-marker` (default `<!-- pr-agent-dedup:`), `max-changed-lines` (default `200`), `max-review-effort` (default `3`), `use-app-token` | `REQUESTY_API_KEY`; optional `AIDER_PUSH_TOKEN`, `PR_BOT_APP_ID`, `PR_BOT_PRIVATE_KEY` |
 | Release | `release.yml` | `push` to `main` (+ `workflow_dispatch`) | `contents`, `issues`, `pull-requests`, `packages`, `actions` write | `node-version` | `DEPLOY_KEY` |
 | Issues sync | `issues-sync.yml` | `schedule` (+ `workflow_dispatch`) | none required | none | `NOTION_SYNC_APP_ID`, `NOTION_SYNC_APP_KEY`, `NOTION_TOKEN`, `NOTION_TASK_DS`, `NOTION_PROJECT_DS`, `NOTION_USERS_DS` |
 

@@ -31,6 +31,14 @@ on:
         required: false
         type: string
         default: github-actions[bot]
+      pr-agent-marker:
+        description: >-
+          Hidden HTML marker that must appear in a thread's first comment for it to be treated as a
+          PR-Agent finding. PR-Agent appends this to inline comments; set it to an empty string to
+          accept any unresolved thread authored by pr-agent-login.
+        required: false
+        type: string
+        default: "<!-- pr-agent-dedup:"
       max-changed-lines:
         description: Reject the fix if it changes more than this many lines.
         required: false
@@ -182,6 +190,7 @@ jobs:
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_AGENT_LOGIN: ${{ inputs.pr-agent-login }}
+          PR_AGENT_MARKER: ${{ inputs.pr-agent-marker }}
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           ALLOWED_FILE: ${{ runner.temp }}/allowed-files.txt
           THREADS_FILE: ${{ runner.temp }}/threads.b64
@@ -224,13 +233,18 @@ jobs:
               with open(os.environ["ALLOWED_FILE"]) as handle:
                   allowed = {line.strip() for line in handle if line.strip()}
 
+          marker = os.environ.get("PR_AGENT_MARKER", "")
           threads = []
           if os.path.exists(os.environ["THREADS_FILE"]):
               with open(os.environ["THREADS_FILE"]) as handle:
                   for line in handle:
                       line = line.strip()
-                      if line:
-                          threads.append(json.loads(base64.b64decode(line)))
+                      if not line:
+                          continue
+                      thread = json.loads(base64.b64decode(line))
+                      if marker and marker not in (thread.get("body") or ""):
+                          continue
+                      threads.append(thread)
 
           labels = []
           try:

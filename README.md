@@ -277,6 +277,7 @@ To use a GitHub App instead of a PAT, add `with: { use-app-token: true }` to the
 | `aider-version` | no | `0.86.2` | `aider-chat` version to install. |
 | `label` | no | `autofix` | Label that triggers the fix. |
 | `pr-agent-login` | no | `github-actions[bot]` | Login that authored the PR-Agent findings. Set this when PR-Agent posts as a GitHub App. |
+| `pr-agent-marker` | no | `<!-- pr-agent-dedup:` | Hidden HTML marker a thread must contain to be treated as a PR-Agent finding. Set to an empty string to accept any thread authored by `pr-agent-login`. |
 | `max-changed-lines` | no | `200` | Reject the fix if it changes more lines than this. |
 | `max-review-effort` | no | `3` | Maximum PR-Agent review effort (1-5) that may be autofixed. |
 | `use-app-token` | no | `false` | Mint a GitHub App token from `PR_BOT_APP_ID` and `PR_BOT_PRIVATE_KEY`. |
@@ -307,8 +308,9 @@ not trigger new workflow runs.
 
 **Behaviour**
 
-- Reads unresolved PR-Agent review threads authored by `pr-agent-login` and classifies each one
-  before writing the selected findings to a temporary findings file.
+- Reads unresolved PR-Agent review threads authored by `pr-agent-login` that carry the
+  `pr-agent-marker` marker, and classifies each one before writing the selected findings to a
+  temporary findings file.
 - Selects only `SUGGESTION` or `WARNING` findings that contain a concrete suggestion block, in
   editable non-protected files. CRITICAL, security/auth/data/deploy/API/concurrency findings,
   non-fix items (tests/docs/refactor), high review effort, and PRs with a security label are routed
@@ -330,7 +332,7 @@ not trigger new workflow runs.
 The classifier is deterministic and conservative. A thread is selected for Aider only when all of
 these hold:
 
-- it is an unresolved PR-Agent thread;
+- it is an unresolved thread authored by `pr-agent-login` with the `pr-agent-marker` marker;
 - its path is in the PR's editable, non-protected file list;
 - it is anchored to a line;
 - its severity is `SUGGESTION` or `WARNING` and it contains a concrete `suggestion` block;
@@ -350,8 +352,12 @@ Aider receives the model API key but not the repository write token: the checkou
 credentials, and the token is supplied only to the push command. Protected paths and size limits
 reduce the blast radius but do not eliminate prompt-injection risk. Set `pr-agent-login` to the
 exact identity PR-Agent posts as, preferably a dedicated App, so unrelated workflow comments are not
-treated as findings. Use a dedicated GitHub App or fine-grained PAT for the push token, keep
-`contents: write` scoped to this job, and set a spend cap on the Requesty key.
+treated as findings. The default `pr-agent-marker` (`<!-- pr-agent-dedup:`) also requires PR-Agent's
+hidden inline-comment marker, so a review thread posted by another workflow that shares the
+`github-actions[bot]` login is not treated as a finding. Set `pr-agent-marker` to an empty string
+only when the PR-Agent version in use does not append markers. Use a dedicated GitHub App or
+fine-grained PAT for the push token, keep `contents: write` scoped to this job, and set a spend cap
+on the Requesty key.
 
 ---
 
