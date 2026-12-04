@@ -11,9 +11,14 @@ permissions:
   contents: read
   issues: write
   pull-requests: write
+  checks: write
 
 jobs:
   review:
     uses: ./.github/workflows/pr-agent.yml
+    # Auto-approval is opt-in; this repository stays review-only so shared-workflow
+    # changes always need a human approval.
+    with:
+      auto_approve: false
     secrets:
       REQUESTY_API_KEY: ${{ secrets.REQUESTY_API_KEY }}
