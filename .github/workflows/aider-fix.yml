@@ -329,10 +329,8 @@ jobs:
                   decide(item, "HUMAN", "not a localized code fix")
                   continue
               has_suggestion = bool(re.search(r"```suggestion\b", body, re.I)) or "suggested change" in lower
-              if severity == "SUGGESTION":
-                  decide(item, "AUTO_FIX", "SUGGESTION in an editable file")
-              elif severity == "WARNING" and has_suggestion:
-                  decide(item, "AUTO_FIX", "WARNING with a concrete suggestion")
+              if severity in ("SUGGESTION", "WARNING") and has_suggestion:
+                  decide(item, "AUTO_FIX", f"{severity} with a concrete suggestion")
               else:
                   decide(item, "HUMAN", f"severity {severity} without a concrete suggestion")
 
@@ -502,6 +500,14 @@ jobs:
             exit 1
           fi
           git push "https://github.com/${REPO}.git" "HEAD:${BRANCH}"
+
+      - name: Comment preparation failed
+        if: ${{ failure() && (steps.files.outcome == 'failure' || steps.findings.outcome == 'failure') }}
+        env:
+          GH_TOKEN: ${{ steps.select-token.outputs.value }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh pr comment "$PR_NUMBER" --body "Aider fix could not run: failed to collect the PR's changed files or classify the PR-Agent findings. See the workflow run for details." || true
 
       - name: Reject and clean up
         if: ${{ failure() && steps.findings.outputs.has_findings == 'true' && steps.commit.outputs.reason != 'branch_moved' && (steps.files.outcome == 'failure' || steps.aider.outcome == 'failure' || steps.validate.outcome == 'failure' || steps.commit.outcome == 'failure') }}

@@ -199,8 +199,8 @@ jobs:
 - Create an `autofix` label in the repository. Optionally create a `hold` label to block a fix.
 - Add the label after PR-Agent has posted its review. If there are no unresolved findings, the
   workflow comments and stops.
-- The workflow classifies each unresolved PR-Agent thread. It selects only `SUGGESTION` findings,
-  or `WARNING` findings with a concrete suggestion, in editable non-protected files. Everything
+- The workflow classifies each unresolved PR-Agent thread. It selects only `SUGGESTION` or
+  `WARNING` findings with a concrete suggestion block, in editable non-protected files. Everything
   else is left for a human.
 - It rejects fixes that touch protected paths, delete files, change files outside the PR's editable
   list, or exceed `max-changed-lines`.
@@ -210,7 +210,10 @@ jobs:
   and PR-Agent will not re-review it automatically.
 - To use a GitHub App instead, add `with: { use-app-token: true }` and pass `PR_BOT_APP_ID` and
   `PR_BOT_PRIVATE_KEY`.
-- The workflow removes the `autofix` label after it finishes, so re-add the label to retry.
+- Set `pr-agent-login` to the exact identity PR-Agent posts as, preferably a dedicated App, so
+  unrelated workflow comments are not treated as findings.
+- The workflow removes the `autofix` label after a legitimate run, so re-add the label to retry. A
+  failed sender permission check leaves the label in place.
 
 ---
 
@@ -292,10 +295,10 @@ string, and `required: true` only verifies that the caller passed it, not that i
 - The Requesty key is exposed to the Aider process. Use a dedicated key with a spend cap.
 - Aider can edit only the PR's changed, non-protected files. It rejects protected paths, deletions,
   files outside the PR's editable list, and diffs above `max-changed-lines` (default `200`).
-- The classifier selects only `SUGGESTION` findings, or `WARNING` findings with a concrete
-  suggestion, in editable files, with no security/data/deploy/API/concurrency/dependency/
-  performance keywords, no security label, and review effort at most `max-review-effort`
-  (default `3/5`). Everything else is left for a human.
+- The classifier selects only `SUGGESTION` or `WARNING` findings with a concrete suggestion block,
+  in editable files, with no security/data/deploy/API/concurrency/dependency/performance keywords,
+  no security label, and review effort at most `max-review-effort` (default `3/5`). Everything else
+  is left for a human.
 - Aider does not resolve PR-Agent threads. If conversation resolution is required, old PR-Agent
   threads can block merge; resolve them manually or add the resolver workflow.
 
@@ -437,7 +440,7 @@ After the callers and `renovate.json` are committed:
 | PR Agent reviews but never auto-approves | The repository/organisation does not allow GitHub Actions to approve PRs; `checks: write` is missing; the PR has findings, touches a sensitive path, exceeds `max_changed_lines`, has red/stale CI, is not current with base, is a draft, or the review was incremental. |
 | Aider Fix does not run | The `autofix` label is missing or misspelled; the PR is a draft, from a fork, bot-authored, or has `hold`; the caller lacks `contents: write`, `issues: write`, or `pull-requests: write`; the label was added by a bot. |
 | Aider says there are no unresolved findings | PR-Agent has no unresolved inline threads, or `pr-agent-login` does not match the account that posted them. |
-| Aider classifies every finding as `HUMAN` | Check the classification comment: severity is not `SUGGESTION`, the file is protected/outside the PR, a risk keyword matched, or review effort exceeds `max-review-effort`. |
+| Aider classifies every finding as `HUMAN` | Check the classification comment: severity is not `SUGGESTION`/`WARNING`, the finding has no concrete suggestion, the file is protected/outside the PR, a risk keyword matched, or review effort exceeds `max-review-effort`. |
 | Aider rejects the fix | The generated change touched a protected path, deleted a file, changed a file outside the PR's editable list, or exceeded `max-changed-lines`. |
 | Aider's push does not trigger PR-Agent | The push used `GITHUB_TOKEN`. Set `AIDER_PUSH_TOKEN` or `use-app-token: true` so the push triggers a new review. |
 | PR cannot merge after Aider fixed the findings | Conversation resolution is required and the old PR-Agent threads are still open. Resolve them, disable inline key issues, or add the thread resolver. |

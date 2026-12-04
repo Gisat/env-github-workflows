@@ -306,9 +306,10 @@ not trigger new workflow runs.
 
 - Reads unresolved PR-Agent review threads authored by `pr-agent-login` and classifies each one
   before writing the selected findings to a temporary findings file.
-- Selects only `SUGGESTION` findings, or `WARNING` findings with a concrete suggestion, in editable
-  non-protected files. CRITICAL, security/auth/data/deploy/API/concurrency findings, non-fix items
-  (tests/docs/refactor), high review effort, and PRs with a security label are routed to humans.
+- Selects only `SUGGESTION` or `WARNING` findings that contain a concrete suggestion block, in
+  editable non-protected files. CRITICAL, security/auth/data/deploy/API/concurrency findings,
+  non-fix items (tests/docs/refactor), high review effort, and PRs with a security label are routed
+  to humans.
 - Posts the classification table as a PR comment before running Aider.
 - Edits only the PR's changed, non-binary, non-protected files, capped at 40 files.
 - Runs Aider with `--yes-always`, `--no-auto-commits`, `--no-auto-lint`, and `--no-auto-test`.
@@ -329,7 +330,7 @@ these hold:
 - it is an unresolved PR-Agent thread;
 - its path is in the PR's editable, non-protected file list;
 - it is anchored to a line;
-- its severity is `SUGGESTION`, or `WARNING` with a concrete `suggestion` block;
+- its severity is `SUGGESTION` or `WARNING` and it contains a concrete `suggestion` block;
 - it has no security, auth, data, deploy, migration, API, concurrency, dependency, or performance
   keywords;
 - it is not a test/docs/refactor/architecture item;
@@ -344,9 +345,10 @@ remain the safety boundary.
 
 Aider receives the model API key but not the repository write token: the checkout does not persist
 credentials, and the token is supplied only to the push command. Protected paths and size limits
-reduce the blast radius but do not eliminate prompt-injection risk. Use a dedicated GitHub App or
-fine-grained PAT, keep `contents: write` scoped to this job, and set a spend cap on the Requesty
-key.
+reduce the blast radius but do not eliminate prompt-injection risk. Set `pr-agent-login` to the
+exact identity PR-Agent posts as, preferably a dedicated App, so unrelated workflow comments are not
+treated as findings. Use a dedicated GitHub App or fine-grained PAT for the push token, keep
+`contents: write` scoped to this job, and set a spend cap on the Requesty key.
 
 ---
 
