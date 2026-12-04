@@ -58,6 +58,7 @@ organization.
 |----------|------|----------------------------|
 | [Sync GitHub Issues to Notion](#sync-github-issues-to-notion) | `issues-sync.yml` | `schedule` (+ `workflow_dispatch`) |
 | [PR Agent](#pr-agent) | `pr-agent.yml` | `pull_request` |
+| [Wait for PR Checks](#wait-for-pr-checks) | `wait-for-checks.yml` | `pull_request` (prerequisite for PR Agent auto-approval) |
 | [Aider Fix](#aider-fix) | `aider-fix.yml` | `pull_request` (`labeled`) |
 | [PR Checks](#pr-checks) | `pr-checks.yml` | `pull_request` |
 | [Release](#release) | `release.yml` | `push` to `main` (+ `workflow_dispatch`) |
@@ -157,7 +158,7 @@ PR-Agent, which processes untrusted PR text.
 | Input | Required | Default | Purpose |
 |-------|----------|---------|---------|
 | `max_inline_threads` | no | `3` | Maximum number of findings reported per review (PR-Agent's `num_max_findings`), which also bounds the inline threads posted. Must be a positive integer; the workflow fails before reviewing otherwise. |
-| `auto_approve` | no | `false` | Submit an approving review when the gated checks pass. Opt-in: set to `true` to enable; keep `false` for review-only or shadow mode. |
+| `auto_approve` | no | `false` | Submit an approving review when the gated checks pass. Opt-in: set to `true` to enable; keep `false` for review-only or shadow mode. Also call [`wait-for-checks.yml`](#wait-for-pr-checks) before the review so CI has finished. |
 | `max_changed_lines` | no | `100` | Maximum changed lines for auto-approval. Larger pull requests are reviewed but never auto-approved. |
 | `publish_review_status` | no | `false` | Publish the merge recommendation as a separate `PR Agent - Review` check. Opt-in: set to `true` and grant `checks: write`. When enabled, the verdict is also shown in the review summary. |
 
@@ -184,6 +185,9 @@ PR-Agent, which processes untrusted PR text.
   `publish_review_status` (needed to publish the `PR Agent - Review` check; write also covers the
   auto-approval read). The shared workflow inherits the calling job's permissions, so a caller that
   grants only the three base scopes keeps the plain review behaviour.
+- When `auto_approve` is enabled, call [`wait-for-checks.yml`](#wait-for-pr-checks) before the
+  review job. The wait job needs `actions: read` on the calling job; it does not need the review
+  job's scopes.
 - The repository or organisation must allow **GitHub Actions to create and approve pull requests**
   (Settings → Actions → General → Workflow permissions). Without it, PR-Agent reviews but cannot
   submit the approving review. For an organisation-wide GitHub App identity, extend the workflow to
@@ -247,10 +251,60 @@ when `publish_review_status` is enabled). If the status cannot be read (for
 example `statuses` resolves to `none`, or the API returns 403), the gate reports `status
 unavailable` and the verdict is `needs_review`, never `no_concerns_found`. The gate also treats any
 in-progress check run as `pending`, so a review that runs while CI is still executing cannot
-approve. PR-Agent does not re-evaluate when CI finishes, because it only runs on the caller's
-`pull_request` events; trigger the review after CI completes (for example on
-`workflow_run`/`check_suite: completed`, or re-run it once checks are green) if auto-approval is
-expected on the first pass.
+approve. PR-Agent evaluates CI once and does not re-evaluate when CI finishes.
+
+Because `pr-agent.yml` reads `github.event.pull_request` for its concurrency group, job condition,
+and PR context, it only works on `pull_request` events. A `workflow_run` or `check_suite: completed`
+caller has no `github.event.pull_request` and cannot drive the reusable workflow. Run
+[`wait-for-checks.yml`](#wait-for-pr-checks) before the review job instead: the review then starts
+after CI completes, so auto-approval can succeed on the first pass without a per-repository wait
+loop.
+
+```yaml
+name: PR Agent
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+  checks: read
+  statuses: read
+
+# Distinct from the reusable pr-agent.yml group (pr-agent-<number>). Reusing that name here
+# would put the caller run in the same concurrency group as the called workflow and cancel it.
+concurrency:
+  group: pr-agent-wait-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  wait-for-checks:
+    permissions:
+      actions: read
+    uses: Gisat/env-github-workflows/.github/workflows/wait-for-checks.yml@main
+    with:
+      workflows: pr-checks.yml
+
+  review:
+    needs: wait-for-checks
+    # Run even if the wait timed out or failed, so PR-Agent still reviews and vetoes
+    # auto-approval on pending CI. This also keeps the review job running for fork/bot PRs,
+    # which pr-agent.yml skips internally.
+    if: ${{ !cancelled() }}
+    uses: Gisat/env-github-workflows/.github/workflows/pr-agent.yml@main
+    with:
+      auto_approve: true
+    secrets:
+      REQUESTY_API_KEY: ${{ secrets.REQUESTY_API_KEY }}
+```
+
+The wait job polls the most recent run of each named workflow for the PR head SHA. It succeeds even
+when CI fails or the wait times out, because the review should still run; the CI gate then vetoes
+auto-approval on red or pending CI. For PRs from forks and bot-authored PRs, the wait job runs but
+`pr-agent.yml` skips the review internally, so no approval is attempted.
 
 Publishing the merge recommendation as a separate `PR Agent - Review` check is opt-in
 (`publish_review_status: true`, plus `checks: write` in the caller). It reports success for
@@ -260,6 +314,57 @@ either `auto_approve` or `publish_review_status` is enabled, the verdict also ap
 review summary; with both off, the review has no merge recommendation. Auto-approval is also off
 by default; set `auto_approve: true` (and grant `checks: read` and `statuses: read`) to enable the
 approving review.
+
+---
+
+## Wait for PR Checks
+
+Waits for the caller's CI workflows to finish before a dependent job runs. It exists so
+`pr-agent.yml` can auto-approve on the first pass: PR-Agent reads CI once, so a review that starts
+concurrently with PR Checks sees `pending` and vetoes auto-approval. Call this workflow from the
+same `pull_request` workflow and put the review job behind `needs:`; see the
+[PR Agent](#pr-agent) auto-approval pattern.
+
+**Inputs**
+
+| Input | Required | Default | Purpose |
+|-------|----------|---------|---------|
+| `workflows` | no | `pr-checks.yml` | Comma- or whitespace-separated workflow file names to wait for, for example `pr-checks.yml, codeql.yml`. Must be separate files from the caller; see the behaviour notes. |
+| `timeout_seconds` | no | `1800` | Maximum total time to wait. On timeout the step warns and returns successfully so the review still runs. The job itself times out at 60 minutes. |
+| `start_timeout_seconds` | no | `600` | How long to wait for a run to appear before treating the workflow as skipped (for example when path filters mean it never starts). |
+| `poll_interval_seconds` | no | `15` | Seconds between status polls. |
+
+**Outputs**
+
+| Output | Purpose |
+|--------|---------|
+| `conclusion` | `success` when every waited-for workflow succeeded, `skipped` when at least one never started within `start_timeout_seconds` (path-filtered or absent), `failure` when at least one completed with another conclusion, `unknown` when the wait timed out. |
+
+**Prerequisites**
+
+- Call from a `pull_request` event; the head SHA comes from
+  `github.event.pull_request.head.sha`, falling back to `github.sha`.
+- Grant `actions: read` on the calling job. The shared workflow inherits the calling job's
+  permissions and declares none of its own, so a plain review job's broader scopes do not reach the
+  wait job.
+- If the caller adds a workflow-level `concurrency` group, do not reuse the reusable workflow's
+  `pr-agent-<number>` name. Use a distinct group such as `pr-agent-wait-<number>`; sharing the name
+  puts the caller run and the called workflow in the same group and cancels one of them.
+
+**Behaviour to be aware of**
+
+- Only completion is awaited, not success. A failed or timed-out wait still lets the dependent
+  review run; `pr-agent.yml` then vetoes auto-approval on red or pending CI.
+- A workflow with no run for the head SHA after `start_timeout_seconds` is treated as skipped
+  (`conclusion: skipped`) rather than green, so path-filtered or absent workflows do not block the
+  review but a caller gating on the output cannot mistake them for passing CI. All named workflows
+  are polled on every tick, so one absent workflow does not delay the others. If the status query
+  itself fails (for example a wrong workflow file name), the error is logged once and the workflow
+  is still treated as skipped after `start_timeout_seconds`.
+- Name only separate workflow files in `workflows`. Naming the caller file that runs this job makes
+  the wait observe its own run, which cannot finish until the review does, so it times out. If the
+  checks and the review are jobs in one caller file, use `needs:` on the checks job instead.
+- This workflow does not replace `pr-checks.yml`; it only observes its run.
 
 ---
 

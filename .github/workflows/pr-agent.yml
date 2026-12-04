@@ -15,7 +15,8 @@ on:
         description: >-
           Submit an approving review when the full review ends with no_concerns_found and every
           deterministic gate passes. Off by default; set to true to opt in. Requires the caller
-          to grant checks: read and statuses: read.
+          to grant checks: read and statuses: read, and to run after CI completes (see
+          wait-for-checks.yml) so the gate does not see pending CI.
         required: false
         type: boolean
         default: false
@@ -52,6 +53,9 @@ on:
 # workflow-level token reach PR-Agent, which processes untrusted PR text.
 
 concurrency:
+  # The group name is part of the caller contract: callers must not reuse `pr-agent-<number>`
+  # for their own concurrency group, or the caller run and this called workflow land in the same
+  # group and cancel each other. Use `pr-agent-wait-<number>` for a caller-side group.
   group: pr-agent-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 

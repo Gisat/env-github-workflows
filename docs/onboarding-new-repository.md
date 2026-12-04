@@ -109,34 +109,67 @@ permissions:
   contents: read
   issues: write
   pull-requests: write
+  checks: read
+  statuses: read
+
+# Distinct from the reusable pr-agent.yml group (pr-agent-<number>) so the two do not cancel
+# each other. This group cancels a stale wait when a new push arrives.
+concurrency:
+  group: pr-agent-wait-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
 
 jobs:
+  wait-for-checks:
+    permissions:
+      actions: read
+    uses: Gisat/env-github-workflows/.github/workflows/wait-for-checks.yml@main
+    with:
+      workflows: pr-checks.yml
+
   review:
+    needs: wait-for-checks
+    # Run even if the wait timed out or failed; PR-Agent then vetoes auto-approval on pending CI
+    # instead of the review being skipped. This also keeps the review job running for fork/bot
+    # PRs, which pr-agent.yml skips internally.
+    if: ${{ !cancelled() }}
     uses: Gisat/env-github-workflows/.github/workflows/pr-agent.yml@main
-    # Auto-approval is opt-in. Set auto_approve: true to enable it.
-    # with:
-    #   auto_approve: true
-    #   max_changed_lines: 100
+    # This example enables auto-approval. Set auto_approve: false (the shared workflow default)
+    # for a review-only caller.
+    with:
+      auto_approve: true
+      max_changed_lines: 100
     secrets:
       REQUESTY_API_KEY: ${{ secrets.REQUESTY_API_KEY }}
 ```
 
-The three base scopes are enough for a plain review. The shared workflow inherits the token scopes
-from the job that calls it rather than declaring its own. Add `checks: read` and `statuses: read`
-when enabling `auto_approve`; add `checks: write` when enabling `publish_review_status` (write also
-covers the auto-approval read). An explicit `permissions:` block sets every unlisted scope to
-`none`, so omitting `statuses` makes PR-Agent's combined commit-status call fail with
-`403 Resource not accessible by integration`; the CI gate then reports `status unavailable` and
-auto-approval is vetoed. Grant only the scopes PR-Agent needs, and set them on the calling job.
+The example above enables auto-approval. For a review-only caller, drop the `wait-for-checks` job
+and the `needs:`/`if:` on `review`, remove `checks: read` and `statuses: read`, and set
+`auto_approve: false` (the shared workflow default). The three base scopes are enough for a plain
+review. The shared workflow inherits the token scopes from the job that calls it rather than
+declaring its own. Add `checks: read` and `statuses: read` when enabling `auto_approve`; add
+`checks: write` when enabling `publish_review_status` (write also covers the auto-approval read). An
+explicit `permissions:` block sets every unlisted scope to `none`, so omitting `statuses` makes
+PR-Agent's combined commit-status call fail with `403 Resource not accessible by integration`; the
+CI gate then reports `status unavailable` and auto-approval is vetoed. Grant only the scopes
+PR-Agent needs, and set them on the calling job.
 
 Auto-approval requires `checks: read`, `statuses: read`, and the repository or organisation setting
 **Allow GitHub Actions to create and approve pull requests**. It submits an approving review; it
 does not merge. Auto-approval is off by default; set `auto_approve: true` to enable it. Publishing
 the `PR Agent - Review` check is also opt-in (`publish_review_status: true`, plus `checks: write`).
 When either feature is enabled the verdict also appears in the review summary; with both off, the
-review has no merge recommendation. PR-Agent treats an in-progress check run as `pending` and does
-not re-evaluate when CI finishes, so the review must run after CI completes (for example on
-`workflow_run`/`check_suite: completed`) for auto-approval to succeed on the first pass.
+review has no merge recommendation.
+
+PR-Agent reads CI once and never re-evaluates when CI finishes, so a review that starts at the same
+time as PR Checks sees `pending` and never auto-approves on the first pass. The `wait-for-checks`
+job above makes the review start after CI completes; grant it `actions: read`.
+Do not trigger `pr-agent.yml` from `workflow_run` or `check_suite: completed` instead: the reusable
+workflow reads `github.event.pull_request` for its concurrency group, job condition, and PR
+context, and those events have no pull-request payload. If you add a caller-level `concurrency`
+group, keep it distinct from the reusable workflow's `pr-agent-<number>` group; reusing that name
+cancels one of the two runs. Name only separate workflow files in the wait job: if PR Checks and PR
+Agent are jobs in the same caller file, use `needs:` on the checks job instead, because waiting on
+the caller's own file would observe a run that cannot finish until the review does.
 
 ### 2.3 Release
 
@@ -278,6 +311,10 @@ string, and `required: true` only verifies that the caller passed it, not that i
 - Caller grants `contents: read`, `issues: write`, and `pull-requests: write`. Add `checks: read`
   and `statuses: read` when enabling `auto_approve`, and add `checks: write` when enabling
   `publish_review_status`; the shared workflow inherits the calling job's permissions.
+- When `auto_approve` is enabled, call `wait-for-checks.yml` before the review job and grant the
+  wait job `actions: read`. Without it the review races PR Checks, sees `pending`, and never
+  approves on the first pass. Keep any caller-level `concurrency` group distinct from the reusable
+  workflow's `pr-agent-<number>` group (use `pr-agent-wait-<number>`).
 - Enable **Allow GitHub Actions to create and approve pull requests** in the repository or
   organisation Actions settings. Without it, PR-Agent reviews but cannot submit the approving
   review. If the organisation forces this off, the shared workflow must be extended to mint a
@@ -457,7 +494,8 @@ After the callers and `renovate.json` are committed:
 | PR Agent does not run | Trigger is not `pull_request`, permissions are missing, or the PR is from a fork/bot. |
 | `PR Agent - Review` check is missing | `publish_review_status` is `false` (the default), or the caller did not grant `checks: write`. |
 | PR Agent cannot read CI status / auto-approval always vetoes | Caller did not grant `checks: read` and `statuses: read`, or CI on the reviewed head is not green. A missing `statuses` scope surfaces as `403 Resource not accessible by integration` and a `status unavailable` CI gate. |
-| PR Agent reviews but never auto-approves | The repository/organisation does not allow GitHub Actions to approve PRs; `checks: read` or `statuses: read` is missing; CI was still running when the review executed (PR-Agent does not re-evaluate on CI completion); the PR has findings, touches a sensitive path, exceeds `max_changed_lines`, has red/stale CI, is not current with base, is a draft, or the review was incremental. |
+| PR Agent reviews but never auto-approves | The repository/organisation does not allow GitHub Actions to approve PRs; `checks: read` or `statuses: read` is missing; the caller did not run `wait-for-checks.yml`, so the review raced PR Checks and saw `pending` (PR-Agent does not re-evaluate on CI completion); the PR has findings, touches a sensitive path, exceeds `max_changed_lines`, has red/stale CI, is not current with base, is a draft, or the review was incremental. |
+| `wait-for-checks` times out or finds no run | `workflows` names a file that does not run for this PR (wrong name, path-filtered, or the caller's own file, which would wait on itself). Use the PR Checks caller file name and pass any additional required CI files in the same input. |
 | Aider Fix does not run | The `autofix` label is missing or misspelled; the PR is a draft, from a fork, bot-authored, or has `hold`; the caller lacks `contents: write`, `issues: write`, or `pull-requests: write`; the label was added by a bot. |
 | Aider says there are no unresolved findings | PR-Agent has no unresolved inline threads, or `pr-agent-login` does not match the account that posted them. |
 | Aider classifies every finding as `HUMAN` | Check the classification comment: severity is not `SUGGESTION`/`WARNING`, the finding has no concrete suggestion, the file is protected/outside the PR, a risk keyword matched, or review effort exceeds `max-review-effort`. |
@@ -478,6 +516,7 @@ After the callers and `renovate.json` are committed:
 |---|---|---|---|---|---|
 | PR Checks | `pr-checks.yml` | `pull_request` (+ `merge_group` if queued) | `contents: read`, `actions: write` | `node-version`, `run-lint`, `run-format-check`, `run-test`, `run-docker-build`, `docker-image-tag` | none |
 | PR Agent | `pr-agent.yml` | `pull_request` | `contents: read`, `issues: write`, `pull-requests: write` (add `checks: read` and `statuses: read` for `auto_approve`, plus `checks: write` for `publish_review_status`) | `max_inline_threads` (default `3`), `auto_approve` (default `false`), `max_changed_lines` (default `100`), `publish_review_status` (default `false`) | `REQUESTY_API_KEY` |
+| Wait for PR Checks | `wait-for-checks.yml` | `pull_request` (called before PR Agent when `auto_approve` is on) | `actions: read` | `workflows` (default `pr-checks.yml`), `timeout_seconds` (default `1800`), `start_timeout_seconds` (default `600`), `poll_interval_seconds` (default `15`) | none |
 | Aider Fix | `aider-fix.yml` | `pull_request: labeled` | `contents: write`, `issues: write`, `pull-requests: write` | `model`, `api-base`, `aider-version`, `label`, `pr-agent-login`, `pr-agent-marker` (default `<!-- pr-agent-dedup:`), `max-changed-lines` (default `200`), `max-review-effort` (default `3`), `use-app-token` | `REQUESTY_API_KEY`; optional `AIDER_PUSH_TOKEN`, `PR_BOT_APP_ID`, `PR_BOT_PRIVATE_KEY` |
 | Release | `release.yml` | `push` to `main` (+ `workflow_dispatch`) | `contents`, `issues`, `pull-requests`, `packages`, `actions` write | `node-version` | `DEPLOY_KEY` |
 | Issues sync | `issues-sync.yml` | `schedule` (+ `workflow_dispatch`) | none required | none | `NOTION_SYNC_APP_ID`, `NOTION_SYNC_APP_KEY`, `NOTION_TOKEN`, `NOTION_TASK_DS`, `NOTION_PROJECT_DS`, `NOTION_USERS_DS` |

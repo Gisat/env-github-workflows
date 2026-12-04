@@ -187,8 +187,12 @@ jobs:
       REQUESTY_API_KEY: ${{ secrets.REQUESTY_API_KEY }}
 ```
 
-If parallel jobs are preferred, trigger a re-review when CI completes (`workflow_run`), but
-`needs: checks` is simpler and more reliable.
+If the checks and the review live in separate caller workflows (the onboarding layout), `needs`
+cannot cross workflow files. Call
+[`wait-for-checks.yml`](../../.github/workflows/wait-for-checks.yml) before the review job instead.
+Do not trigger `pr-agent.yml` from `workflow_run`/`check_suite: completed`: the reusable workflow
+reads `github.event.pull_request` for its concurrency group, job condition, and PR context, and
+those events carry no pull-request payload.
 
 ### 5.4 Branch ruleset + merge queue
 
