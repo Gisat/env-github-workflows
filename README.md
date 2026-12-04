@@ -132,6 +132,7 @@ permissions:
   contents: read
   issues: write
   pull-requests: write
+  checks: write
 
 jobs:
   review:
@@ -145,6 +146,8 @@ jobs:
 | Input | Required | Default | Purpose |
 |-------|----------|---------|---------|
 | `max_inline_threads` | no | `3` | Maximum number of findings reported per review (PR-Agent's `num_max_findings`), which also bounds the inline threads posted. Must be a positive integer; the workflow fails before reviewing otherwise. |
+| `auto_approve` | no | `false` | Submit an approving review when the gated checks pass. Opt-in: set to `true` to enable; keep `false` for review-only or shadow mode. |
+| `max_changed_lines` | no | `100` | Maximum changed lines for auto-approval. Larger pull requests are reviewed but never auto-approved. |
 
 **Secrets**
 
@@ -158,7 +161,12 @@ jobs:
 
 - The caller must trigger on `pull_request`. The shared workflow's `concurrency` group and its
   skip condition read `github.event.pull_request`, which only exist for pull-request events.
-- The caller must grant `contents: read`, `issues: write`, and `pull-requests: write`.
+- The caller must grant `contents: read`, `issues: write`, `pull-requests: write`, and
+  `checks: write`.
+- The repository or organisation must allow **GitHub Actions to create and approve pull requests**
+  (Settings → Actions → General → Workflow permissions). Without it, PR-Agent reviews but cannot
+  submit the approving review. For an organisation-wide GitHub App identity, extend the workflow to
+  mint an App token instead of using `GITHUB_TOKEN`.
 
 **Self-review.** This repository reviews its own pull requests with
 `.github/workflows/pr-agent-self.yml`, which calls the shared workflow locally. It is the only
@@ -167,7 +175,8 @@ event-triggered workflow in this repository.
 **Behaviour to be aware of**
 
 - PRs from forks are skipped (`github.event.pull_request.head.repo.full_name == github.repository`).
-- PRs opened by bots are skipped (`github.event.sender.type != 'Bot'`).
+- PRs opened by bots are skipped (`github.event.pull_request.user.type != 'Bot'`). A bot push to a
+  human-authored PR is still reviewed.
 - The default review step uses Claude Sonnet 5.5 at medium effort. If that step fails, a backup
   step retries with DeepSeek V4.1 Flash 1017 at high effort. Both steps use Grok 4.7 and Kimi
   K3.1 Pro as in-run fallback models.
@@ -191,6 +200,31 @@ event-triggered workflow in this repository.
   `CONFIG__MODEL` there if a repository should use a different model.
 - Reviews run with a 500k-token per-call context. If a diff still exceeds that budget, PR-Agent
   splits it into up to 8 parallel chunk reviews and merges the results instead of dropping files.
+
+**Auto-approval**
+
+When `auto_approve` is true (opt-in), PR-Agent submits an approving review only when all of
+these hold:
+
+- the review is a full review, not an incremental one;
+- every file was reviewed; no chunk failed and no file was truncated;
+- CI on the reviewed head is green;
+- the head is current with its base;
+- all authors are human;
+- no sensitive paths or risky changes were touched;
+- the changed-line count is within `max_changed_lines`;
+- the model risk level is `low`;
+- the merge recommendation is `no_concerns_found`;
+- there are no findings.
+
+The model can veto an approval, but it cannot override a failed deterministic check. The approval
+is withdrawn on every push and granted again only after a clean full re-review.
+
+`publish_merge_recommendation_status` publishes the `PR Agent - Review` check as success
+(`no_concerns_found`), neutral (`needs_review`), or failure (`changes_required`). It is
+informational and is not required by default; requiring it would also require publishing it on
+`merge_group`. Auto-approval is off by default; set `auto_approve: true` to enable the approving
+review while keeping the review and the check.
 
 ---
 
