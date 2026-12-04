@@ -149,6 +149,7 @@ jobs:
 | `max_inline_threads` | no | `3` | Maximum number of findings reported per review (PR-Agent's `num_max_findings`), which also bounds the inline threads posted. Must be a positive integer; the workflow fails before reviewing otherwise. |
 | `auto_approve` | no | `false` | Submit an approving review when the gated checks pass. Opt-in: set to `true` to enable; keep `false` for review-only or shadow mode. |
 | `max_changed_lines` | no | `100` | Maximum changed lines for auto-approval. Larger pull requests are reviewed but never auto-approved. |
+| `publish_review_status` | no | `true` | Publish the merge recommendation as a separate `PR Agent - Review` check. Set to `false` to hide it; the verdict stays in the review summary either way. |
 
 **Secrets**
 
@@ -163,7 +164,8 @@ jobs:
 - The caller must trigger on `pull_request`. The shared workflow's `concurrency` group and its
   skip condition read `github.event.pull_request`, which only exist for pull-request events.
 - The caller must grant `contents: read`, `issues: write`, `pull-requests: write`, and
-  `checks: write`.
+  `checks: write` (needed to publish the `PR Agent - Review` check when enabled, and to read CI
+  status).
 - The repository or organisation must allow **GitHub Actions to create and approve pull requests**
   (Settings → Actions → General → Workflow permissions). Without it, PR-Agent reviews but cannot
   submit the approving review. For an organisation-wide GitHub App identity, extend the workflow to
@@ -221,11 +223,12 @@ these hold:
 The model can veto an approval, but it cannot override a failed deterministic check. The approval
 is withdrawn on every push and granted again only after a clean full re-review.
 
-`publish_merge_recommendation_status` publishes the `PR Agent - Review` check as success
-(`no_concerns_found`), neutral (`needs_review`), or failure (`changes_required`). It is
-informational and is not required by default; requiring it would also require publishing it on
-`merge_group`. Auto-approval is off by default; set `auto_approve: true` to enable the approving
-review while keeping the review and the check.
+By default PR-Agent publishes the merge recommendation as a separate `PR Agent - Review` check
+(success for `no_concerns_found`, neutral for `needs_review`, failure for `changes_required`).
+PR-Agent hardcodes that name, so it can look like a duplicate of the `review / pr_agent` Actions
+job; set `publish_review_status: false` to hide it. This repository disables it in
+`pr-agent-self.yml`. The verdict stays in the review summary either way. Auto-approval is off by
+default; set `auto_approve: true` to enable the approving review.
 
 ---
 

@@ -25,6 +25,14 @@ on:
         required: false
         type: number
         default: 100
+      publish_review_status:
+        description: >-
+          Publish the merge recommendation as a separate "PR Agent - Review" check. On by
+          default to preserve existing behaviour; set to false to avoid a check that looks
+          like a duplicate of the Actions job. The verdict stays in the review summary either way.
+        required: false
+        type: boolean
+        default: true
     secrets:
       REQUESTY_API_KEY:
         required: true
@@ -84,7 +92,10 @@ jobs:
       CONFIG__ENABLE_AUTO_APPROVAL: ${{ inputs.auto_approve }}
       PR_REVIEWER__REQUIRE_MERGE_RECOMMENDATION: "true"
       PR_REVIEWER__REQUIRE_RISK_ASSESSMENT: "true"
-      PR_REVIEWER__PUBLISH_MERGE_RECOMMENDATION_STATUS: "true"
+      # PR-Agent hardcodes the name "PR Agent - Review", which reads as a duplicate of the
+      # Actions job (review / pr_agent), so the caller can opt out. The verdict still appears
+      # in the review summary and still gates auto-approval either way.
+      PR_REVIEWER__PUBLISH_MERGE_RECOMMENDATION_STATUS: ${{ inputs.publish_review_status }}
       PR_REVIEWER__ENABLE_RISK_CHECKS: "true"
       PR_REVIEWER__MAX_CHANGED_LINES: ${{ inputs.max_changed_lines }}
       # Only relevant if someone runs `/review -i` manually; push reviews are full reviews.
