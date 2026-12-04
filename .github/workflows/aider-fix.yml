@@ -169,7 +169,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "orig_head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          git diff --numstat --no-renames --diff-filter=AM "$BASE_SHA...HEAD" | awk '$1 != "-" {print $3}' > "$ALL_FILES"
+          git -c core.quotePath=false diff --numstat --no-renames --diff-filter=AM "$BASE_SHA...HEAD" | awk -F '\t' '$1 != "-" {print $3}' > "$ALL_FILES"
           grep -vE "$PROTECTED_PATHS" "$ALL_FILES" | head -n 40 > "$ALLOWED_FILE" || true
           if [ -s "$ALLOWED_FILE" ]; then
             echo "has_files=true" >> "$GITHUB_OUTPUT"
@@ -452,8 +452,8 @@ jobs:
           # Diff against the pre-Aider commit, not the index's HEAD, so the checks cover
           # everything that would be pushed. Ignored files are never staged by `git add
           # -A`, so they cannot reach the commit.
-          CHANGED="$(git diff --cached --name-only "$ORIG_HEAD_SHA")"
-          if [ -n "$(git diff --cached --diff-filter=D --name-only "$ORIG_HEAD_SHA")" ]; then
+          CHANGED="$(git -c core.quotePath=false diff --cached --name-only "$ORIG_HEAD_SHA")"
+          if [ -n "$(git -c core.quotePath=false diff --cached --diff-filter=D --name-only "$ORIG_HEAD_SHA")" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "::error::Aider deleted a file; rejecting the fix."
             exit 1
@@ -471,7 +471,7 @@ jobs:
             echo "::error::Aider changed a protected path; rejecting the fix."
             exit 1
           fi
-          TOTAL="$(git diff --cached --numstat "$ORIG_HEAD_SHA" | awk '$1 != "-" {a+=$1; d+=$2} END {print a+d+0}')"
+          TOTAL="$(git -c core.quotePath=false diff --cached --numstat "$ORIG_HEAD_SHA" | awk '$1 != "-" {a+=$1; d+=$2} END {print a+d+0}')"
           if [ "$TOTAL" -gt "$MAX_CHANGED_LINES" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "::error::Aider changed $TOTAL lines, above the $MAX_CHANGED_LINES limit; rejecting the fix."
