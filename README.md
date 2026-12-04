@@ -156,6 +156,11 @@ workflow-level token reach PR-Agent, which processes untrusted PR text.
 | `max_changed_lines` | no | `100` | Maximum changed lines for auto-approval. Larger pull requests are reviewed but never auto-approved. |
 | `publish_review_status` | no | `false` | Publish the merge recommendation as a separate `PR Agent - Review` check. Opt-in: set to `true` and grant `checks: write`. When enabled, the verdict is also shown in the review summary. |
 
+> **Upgrade note:** `publish_review_status` previously defaulted to `true`. It now defaults to
+> `false`, so an existing caller that relied on the `PR Agent - Review` check must set
+> `publish_review_status: true` and grant `checks: write`; otherwise the check is no longer
+> published.
+
 **Secrets**
 
 | Secret | Purpose |
