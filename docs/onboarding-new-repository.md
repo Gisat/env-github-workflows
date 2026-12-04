@@ -32,8 +32,9 @@ A target repository gets small **caller workflows** that invoke the shared workf
    workflows are accessible to it (step 1).
 2. Create only the caller workflows the repository needs (step 2).
 3. Add the required secrets (step 3) and repository prerequisites (step 4). For PR Agent this
-   includes `checks: write` and the "Allow GitHub Actions to create and approve pull requests"
-   setting. For Aider Fix it includes the `autofix` label and a push token or GitHub App.
+   includes the "Allow GitHub Actions to create and approve pull requests" setting; add
+   `checks: write` only if auto-approval or the review-status check is enabled. For Aider Fix it
+   includes the `autofix` label and a push token or GitHub App.
 4. Decide whether to enable PR-Agent auto-approval (default off) and configure branch protection so
    the approval actually matters.
 5. Commit `renovate.json` and install the Renovate app (step 5).
@@ -107,7 +108,6 @@ permissions:
   contents: read
   issues: write
   pull-requests: write
-  checks: write
 
 jobs:
   review:
@@ -120,11 +120,17 @@ jobs:
       REQUESTY_API_KEY: ${{ secrets.REQUESTY_API_KEY }}
 ```
 
+The three base scopes are enough for a plain review. Add `checks: write` to the caller's
+`permissions` only when enabling `auto_approve` or `publish_review_status`; the shared workflow
+inherits the token scopes from the job that calls it rather than declaring its own. Grant only the
+scopes PR-Agent needs, and set them on the calling job.
+
 Auto-approval requires `checks: write` and the repository or organisation setting **Allow GitHub
 Actions to create and approve pull requests**. It submits an approving review; it does not merge.
-Auto-approval is off by default; set `auto_approve: true` to enable it. By default PR-Agent also
-publishes the `PR Agent - Review` check; set `publish_review_status: false` to hide it. The verdict
-stays in the review summary either way.
+Auto-approval is off by default; set `auto_approve: true` to enable it. Publishing the
+`PR Agent - Review` check is also opt-in (`publish_review_status: true`, plus `checks: write`).
+When either feature is enabled the verdict also appears in the review summary; with both off, the
+review has no merge recommendation.
 
 ### 2.3 Release
 
@@ -263,7 +269,9 @@ string, and `required: true` only verifies that the caller passed it, not that i
 ### PR Agent
 
 - Caller triggers on `pull_request`; the shared workflow reads `github.event.pull_request`.
-- Caller grants `contents: read`, `issues: write`, `pull-requests: write`, and `checks: write`.
+- Caller grants `contents: read`, `issues: write`, and `pull-requests: write`. Add `checks: write`
+  only when enabling `auto_approve` or `publish_review_status`; the shared workflow inherits the
+  calling job's permissions.
 - Enable **Allow GitHub Actions to create and approve pull requests** in the repository or
   organisation Actions settings. Without it, PR-Agent reviews but cannot submit the approving
   review. If the organisation forces this off, the shared workflow must be extended to mint a
@@ -278,8 +286,8 @@ string, and `required: true` only verifies that the caller passed it, not that i
 - Auto-approval approves; it does not merge. Enable auto-merge or a merge queue separately.
 - The `hold` label blocks Aider but not PR-Agent by default. To make `hold` stop PR-Agent as well,
   set `CONFIG__IGNORE_PR_LABELS: '["hold"]'` in the shared workflow or add a policy gate.
-- PR-Agent publishes the `PR Agent - Review` check by default; set `publish_review_status: false` to
-  hide it. Do not require that check unless it is also published on `merge_group`.
+- The `PR Agent - Review` check is opt-in (`publish_review_status: true`, plus `checks: write`).
+  Do not require that check unless it is also published on `merge_group`.
 - If **Require conversation resolution** is enabled, note that PR-Agent's own inline threads are not
   auto-resolved on GitHub yet. Either leave it off, set `PR_REVIEWER__INLINE_KEY_ISSUES=false` in the
   shared workflow, or add the thread resolver.
@@ -419,8 +427,8 @@ After the callers and `renovate.json` are committed:
    - PR Checks runs `lint`, `format:check`, `test`, and `docker-build` as configured.
    - PR Agent posts a review. It is skipped for forks and bot-authored PRs by design.
    - If auto-approval is enabled and the PR is clean and within the gates, PR Agent submits an
-     approving review. Check the `PR Agent - Review` check (or the PR's review status when
-     `publish_review_status: false`).
+     approving review. Check the PR's review status, and the `PR Agent - Review` check when
+     `publish_review_status: true`.
 4. If Aider Fix is configured, open a PR with a `SUGGESTION` finding in an editable file and add
    the `autofix` label. Confirm that:
    - the classification comment lists the selected findings;
@@ -441,7 +449,7 @@ After the callers and `renovate.json` are committed:
 | `workflow not found` / `not found` on `uses:` | Repository not in `Gisat`, or *Access* in this repository is not set to the organization (step 1). |
 | A secret is empty at runtime | Not set in the target repository, or not passed by the caller; `required: true` only checks that it was passed. |
 | PR Agent does not run | Trigger is not `pull_request`, permissions are missing, or the PR is from a fork/bot. |
-| `PR Agent - Review` check is missing | `publish_review_status` is `false`, or the caller did not grant `checks: write`. |
+| `PR Agent - Review` check is missing | `publish_review_status` is `false` (the default), or the caller did not grant `checks: write`. |
 | PR Agent cannot read CI status / auto-approval always vetoes | Caller did not grant `checks: write`, or CI on the reviewed head is not green. |
 | PR Agent reviews but never auto-approves | The repository/organisation does not allow GitHub Actions to approve PRs; `checks: write` is missing; the PR has findings, touches a sensitive path, exceeds `max_changed_lines`, has red/stale CI, is not current with base, is a draft, or the review was incremental. |
 | Aider Fix does not run | The `autofix` label is missing or misspelled; the PR is a draft, from a fork, bot-authored, or has `hold`; the caller lacks `contents: write`, `issues: write`, or `pull-requests: write`; the label was added by a bot. |
@@ -463,7 +471,7 @@ After the callers and `renovate.json` are committed:
 | Workflow | File | Caller trigger | Caller permissions | Inputs | Secrets |
 |---|---|---|---|---|---|
 | PR Checks | `pr-checks.yml` | `pull_request` (+ `merge_group` if queued) | `contents: read`, `actions: write` | `node-version`, `run-lint`, `run-format-check`, `run-test`, `run-docker-build`, `docker-image-tag` | none |
-| PR Agent | `pr-agent.yml` | `pull_request` | `contents: read`, `issues: write`, `pull-requests: write`, `checks: write` | `max_inline_threads` (default `3`), `auto_approve` (default `false`), `max_changed_lines` (default `100`), `publish_review_status` (default `true`) | `REQUESTY_API_KEY` |
+| PR Agent | `pr-agent.yml` | `pull_request` | `contents: read`, `issues: write`, `pull-requests: write` (add `checks: write` for `auto_approve` or `publish_review_status`) | `max_inline_threads` (default `3`), `auto_approve` (default `false`), `max_changed_lines` (default `100`), `publish_review_status` (default `false`) | `REQUESTY_API_KEY` |
 | Aider Fix | `aider-fix.yml` | `pull_request: labeled` | `contents: write`, `issues: write`, `pull-requests: write` | `model`, `api-base`, `aider-version`, `label`, `pr-agent-login`, `pr-agent-marker` (default `<!-- pr-agent-dedup:`), `max-changed-lines` (default `200`), `max-review-effort` (default `3`), `use-app-token` | `REQUESTY_API_KEY`; optional `AIDER_PUSH_TOKEN`, `PR_BOT_APP_ID`, `PR_BOT_PRIVATE_KEY` |
 | Release | `release.yml` | `push` to `main` (+ `workflow_dispatch`) | `contents`, `issues`, `pull-requests`, `packages`, `actions` write | `node-version` | `DEPLOY_KEY` |
 | Issues sync | `issues-sync.yml` | `schedule` (+ `workflow_dispatch`) | none required | none | `NOTION_SYNC_APP_ID`, `NOTION_SYNC_APP_KEY`, `NOTION_TOKEN`, `NOTION_TASK_DS`, `NOTION_PROJECT_DS`, `NOTION_USERS_DS` |

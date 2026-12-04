@@ -133,7 +133,6 @@ permissions:
   contents: read
   issues: write
   pull-requests: write
-  checks: write
 
 jobs:
   review:
@@ -142,6 +141,12 @@ jobs:
       REQUESTY_API_KEY: ${{ secrets.REQUESTY_API_KEY }}
 ```
 
+Add `checks: write` to the caller's `permissions` only when enabling `auto_approve` or
+`publish_review_status`. The shared workflow does not declare its own `permissions` block; it
+inherits the token scopes from the job that calls it, so a plain review needs no checks access.
+Grant only the scopes PR-Agent needs, and set them on the calling job; do not let a broad
+workflow-level token reach PR-Agent, which processes untrusted PR text.
+
 **Inputs**
 
 | Input | Required | Default | Purpose |
@@ -149,7 +154,7 @@ jobs:
 | `max_inline_threads` | no | `3` | Maximum number of findings reported per review (PR-Agent's `num_max_findings`), which also bounds the inline threads posted. Must be a positive integer; the workflow fails before reviewing otherwise. |
 | `auto_approve` | no | `false` | Submit an approving review when the gated checks pass. Opt-in: set to `true` to enable; keep `false` for review-only or shadow mode. |
 | `max_changed_lines` | no | `100` | Maximum changed lines for auto-approval. Larger pull requests are reviewed but never auto-approved. |
-| `publish_review_status` | no | `true` | Publish the merge recommendation as a separate `PR Agent - Review` check. Set to `false` to hide it; the verdict stays in the review summary either way. |
+| `publish_review_status` | no | `false` | Publish the merge recommendation as a separate `PR Agent - Review` check. Opt-in: set to `true` and grant `checks: write`. When enabled, the verdict is also shown in the review summary. |
 
 **Secrets**
 
@@ -163,9 +168,11 @@ jobs:
 
 - The caller must trigger on `pull_request`. The shared workflow's `concurrency` group and its
   skip condition read `github.event.pull_request`, which only exist for pull-request events.
-- The caller must grant `contents: read`, `issues: write`, `pull-requests: write`, and
-  `checks: write` (needed to publish the `PR Agent - Review` check when enabled, and to read CI
-  status).
+- The caller must grant `contents: read`, `issues: write`, and `pull-requests: write`. Add
+  `checks: write` only when enabling `auto_approve` or `publish_review_status` (needed to read CI
+  status and to publish the `PR Agent - Review` check). The shared workflow inherits the calling
+  job's permissions, so a caller that grants only the three base scopes keeps the plain review
+  behaviour.
 - The repository or organisation must allow **GitHub Actions to create and approve pull requests**
   (Settings → Actions → General → Workflow permissions). Without it, PR-Agent reviews but cannot
   submit the approving review. For an organisation-wide GitHub App identity, extend the workflow to
@@ -223,12 +230,13 @@ these hold:
 The model can veto an approval, but it cannot override a failed deterministic check. The approval
 is withdrawn on every push and granted again only after a clean full re-review.
 
-By default PR-Agent publishes the merge recommendation as a separate `PR Agent - Review` check
-(success for `no_concerns_found`, neutral for `needs_review`, failure for `changes_required`).
-PR-Agent hardcodes that name, so it can look like a duplicate of the `review / pr_agent` Actions
-job; set `publish_review_status: false` to hide it. This repository disables it in
-`pr-agent-self.yml`. The verdict stays in the review summary either way. Auto-approval is off by
-default; set `auto_approve: true` to enable the approving review.
+Publishing the merge recommendation as a separate `PR Agent - Review` check is opt-in
+(`publish_review_status: true`, plus `checks: write` in the caller). It reports success for
+`no_concerns_found`, neutral for `needs_review`, and failure for `changes_required`. PR-Agent
+hardcodes that name, so it can look like a duplicate of the `review / pr_agent` Actions job. When
+either `auto_approve` or `publish_review_status` is enabled, the verdict also appears in the
+review summary; with both off, the review has no merge recommendation. Auto-approval is also off
+by default; set `auto_approve: true` (and grant `checks: write`) to enable the approving review.
 
 ---
 

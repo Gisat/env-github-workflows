@@ -159,8 +159,9 @@ Notes:
 - `publish_merge_recommendation_status` publishes a check named `PR Agent - Review`:
   `no_concerns_found` → success, `needs_review` → neutral, `changes_required` → failure. PR-Agent
   hardcodes that name, so it can look like a duplicate of the Actions job (`review / pr_agent`).
-  The shared workflow exposes it as the `publish_review_status` input (default `true`); this
-  repository sets it to `false`. The verdict stays in the review summary either way.
+  The shared workflow exposes it as the `publish_review_status` input (default `false`, opt-in);
+  this repository sets it to `false`. The verdict also appears in the review summary when either
+  `auto_approve` or `publish_review_status` is enabled.
 - **Do not make `PR Agent - Review` a required check** unless it is also published on
   `merge_group`. A required check that never runs on the merge group will stall the queue. Use
   required **approvals** as the gate instead.
@@ -221,7 +222,7 @@ on:
 
 ### 5.5 Auto-merge and human triage
 
-With `publish_review_status: true` (the default), add a triage job after PR-Agent (either in
+With `publish_review_status: true` (opt-in), add a triage job after PR-Agent (either in
 `pr-agent.yml` or a small reusable workflow) that reads the `PR Agent - Review` check for the PR head
 SHA. When it is `false`, read the verdict from the PR review instead:
 
@@ -306,7 +307,7 @@ the team.
 - Upgrade PR-Agent to v0.51.0.
 - Enable `require_merge_recommendation`, `require_risk_assessment`, `enable_risk_checks`. Keep
   `publish_merge_recommendation_status` on only if you need a SHA-scoped check; it is exposed as
-  `publish_review_status` (default `true`).
+  `publish_review_status` (default `false`, opt-in).
 - Keep `enable_auto_approval=false`.
 - Add triage labels and compare AI verdicts against human decisions.
 - Measure false negatives (AI said clean, human found a problem).
@@ -382,7 +383,8 @@ the team.
 ## 11. Concrete next actions
 
 1. Upgrade `pr-agent.yml` to `the-pr-agent/pr-agent@v0.51.0` — done; now pinned by runtime image digest.
-2. Add `checks: write` and the gated auto-approval environment variables.
+2. Add `checks: write` (only for callers that opt into auto-approval or the review-status check) and
+   the gated auto-approval environment variables.
 3. Change push review from `/review -i` to `/review` (or accept manual final approval) — done;
    push reviews are now full reviews.
 4. Sequence `review` after `checks` in every caller.
