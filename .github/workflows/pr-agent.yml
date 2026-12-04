@@ -14,7 +14,8 @@ on:
       auto_approve:
         description: >-
           Submit an approving review when the full review ends with no_concerns_found and every
-          deterministic gate passes. Off by default; set to true to opt in.
+          deterministic gate passes. Off by default; set to true to opt in. Requires the caller
+          to grant checks: read and statuses: read.
         required: false
         type: boolean
         default: false
@@ -39,9 +40,12 @@ on:
         required: true
 
 # Permissions are inherited from the caller so this workflow stays backward compatible. A plain
-# review needs contents: read, issues: write and pull-requests: write; only auto_approve or
-# publish_review_status need checks: write. Declaring a block here would make the highest scope a
-# hard requirement for every caller, which broke callers that only wanted a review.
+# review needs contents: read, issues: write and pull-requests: write; auto_approve adds
+# checks: read plus statuses: read (PR-Agent reads the reviewed head's CI through both check runs
+# and the combined commit-status API), and publish_review_status adds checks: write to create the
+# "PR Agent - Review" check (write also covers the auto-approval read). Declaring a block here
+# would make the highest scope a hard requirement for every caller, which broke callers that only
+# wanted a review.
 #
 # Because there is no cap here, callers must grant the minimum on the job that calls this
 # workflow (a reusable workflow receives the calling job's permissions). Do not let a broad
@@ -93,8 +97,9 @@ jobs:
       # head, human authors, no sensitive paths, and a diff within max_changed_lines.
       # GITHUB_TOKEN can submit the approving review only when the repository or organisation
       # allows "GitHub Actions to create and approve pull requests", and only when the caller
-      # grants checks: write.
-      # Both gated features are off by default, so a plain review needs no checks permission.
+      # grants checks: read and statuses: read.
+      # Both gated features are off by default, so a plain review needs no checks or statuses
+      # permission.
       # Deterministic risk checks stay on (PR-Agent's default) so plain reviews still flag
       # sensitive paths and risky shapes, and so a published verdict can be no_concerns_found.
       CONFIG__ENABLE_AUTO_APPROVAL: ${{ inputs.auto_approve }}

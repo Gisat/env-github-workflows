@@ -141,11 +141,16 @@ jobs:
       REQUESTY_API_KEY: ${{ secrets.REQUESTY_API_KEY }}
 ```
 
-Add `checks: write` to the caller's `permissions` only when enabling `auto_approve` or
-`publish_review_status`. The shared workflow does not declare its own `permissions` block; it
-inherits the token scopes from the job that calls it, so a plain review needs no checks access.
-Grant only the scopes PR-Agent needs, and set them on the calling job; do not let a broad
-workflow-level token reach PR-Agent, which processes untrusted PR text.
+Add `checks: read` and `statuses: read` to the caller's `permissions` when enabling
+`auto_approve`; add `checks: write` when enabling `publish_review_status` (write also covers the
+auto-approval read if both are on). PR-Agent reads the reviewed head's CI through both the
+check-runs and the combined commit-status API, and an explicit `permissions:` block sets every
+unlisted scope to `none`, so omitting `statuses` makes the combined-status call fail with
+`403 Resource not accessible by integration` and the CI gate reports `status unavailable`. The
+shared workflow does not declare its own `permissions` block; it inherits the token scopes from the
+job that calls it, so a plain review needs no checks or statuses access. Grant only the scopes
+PR-Agent needs, and set them on the calling job; do not let a broad workflow-level token reach
+PR-Agent, which processes untrusted PR text.
 
 **Inputs**
 
@@ -174,10 +179,11 @@ workflow-level token reach PR-Agent, which processes untrusted PR text.
 - The caller must trigger on `pull_request`. The shared workflow's `concurrency` group and its
   skip condition read `github.event.pull_request`, which only exist for pull-request events.
 - The caller must grant `contents: read`, `issues: write`, and `pull-requests: write`. Add
-  `checks: write` only when enabling `auto_approve` or `publish_review_status` (needed to read CI
-  status and to publish the `PR Agent - Review` check). The shared workflow inherits the calling
-  job's permissions, so a caller that grants only the three base scopes keeps the plain review
-  behaviour.
+  `checks: read` and `statuses: read` when enabling `auto_approve` (needed to read check runs and
+  the combined commit status in `get_head_ci_status`), and add `checks: write` when enabling
+  `publish_review_status` (needed to publish the `PR Agent - Review` check; write also covers the
+  auto-approval read). The shared workflow inherits the calling job's permissions, so a caller that
+  grants only the three base scopes keeps the plain review behaviour.
 - The repository or organisation must allow **GitHub Actions to create and approve pull requests**
   (Settings → Actions → General → Workflow permissions). Without it, PR-Agent reviews but cannot
   submit the approving review. For an organisation-wide GitHub App identity, extend the workflow to
@@ -235,13 +241,25 @@ these hold:
 The model can veto an approval, but it cannot override a failed deterministic check. The approval
 is withdrawn on every push and granted again only after a clean full re-review.
 
+The CI gate reads the reviewed head through both the check-runs and the combined commit-status API,
+so the caller must grant `checks: read` and `statuses: read` (`checks: write` also covers the read
+when `publish_review_status` is enabled). If the status cannot be read (for
+example `statuses` resolves to `none`, or the API returns 403), the gate reports `status
+unavailable` and the verdict is `needs_review`, never `no_concerns_found`. The gate also treats any
+in-progress check run as `pending`, so a review that runs while CI is still executing cannot
+approve. PR-Agent does not re-evaluate when CI finishes, because it only runs on the caller's
+`pull_request` events; trigger the review after CI completes (for example on
+`workflow_run`/`check_suite: completed`, or re-run it once checks are green) if auto-approval is
+expected on the first pass.
+
 Publishing the merge recommendation as a separate `PR Agent - Review` check is opt-in
 (`publish_review_status: true`, plus `checks: write` in the caller). It reports success for
 `no_concerns_found`, neutral for `needs_review`, and failure for `changes_required`. PR-Agent
 hardcodes that name, so it can look like a duplicate of the `review / pr_agent` Actions job. When
 either `auto_approve` or `publish_review_status` is enabled, the verdict also appears in the
 review summary; with both off, the review has no merge recommendation. Auto-approval is also off
-by default; set `auto_approve: true` (and grant `checks: write`) to enable the approving review.
+by default; set `auto_approve: true` (and grant `checks: read` and `statuses: read`) to enable the
+approving review.
 
 ---
 
