@@ -112,6 +112,7 @@ jobs:
       # A triage-role user can apply labels, so the label event alone is not proof of write
       # access. Require the sender to be able to push before spending the API key and pushing.
       - name: Verify sender permission
+        id: verify
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -510,7 +511,7 @@ jobs:
         run: |
           git reset --hard || true
           git clean -fd || true
-          gh pr comment "$PR_NUMBER" --body "Aider fix rejected: the generated change touched a protected path, deleted a file, changed a file outside the PR's editable list, exceeded the size limit, or Aider failed. No commit was pushed." || true
+          gh pr comment "$PR_NUMBER" --body "Aider fix rejected: the generated change touched a protected path, deleted a file, changed a file outside the PR's editable list, exceeded the size limit, Aider failed, or the push failed. No commit was pushed." || true
 
       - name: Comment branch moved
         if: ${{ failure() && steps.commit.outputs.reason == 'branch_moved' }}
@@ -543,7 +544,9 @@ jobs:
           gh pr comment "$PR_NUMBER" --body-file comment.md
 
       - name: Remove trigger label
-        if: ${{ always() }}
+        # Keep the label on a failed permission check so an unauthorized attempt stays
+        # visible instead of being silently cleaned up.
+        if: ${{ always() && steps.verify.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ steps.select-token.outputs.value }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
