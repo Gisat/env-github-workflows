@@ -137,7 +137,7 @@ jobs:
     # for a review-only caller.
     with:
       auto_approve: true
-      max_changed_lines: 100
+      max_changed_lines: 300
     secrets:
       REQUESTY_API_KEY: ${{ secrets.REQUESTY_API_KEY }}
 ```
@@ -324,7 +324,7 @@ string, and `required: true` only verifies that the caller passed it, not that i
 - Auto-approval is opt-in (`auto_approve: false` by default). It submits an approval only when the
   review is full, every file was reviewed, CI is green on the reviewed head, the head is current
   with its base, all authors are human, no sensitive paths were touched, changed lines are within
-  `max_changed_lines` (default `100`), model risk is `low`, the merge recommendation is
+  `max_changed_lines` (default `300`), model risk is `low`, the merge recommendation is
   `no_concerns_found`, and there are no findings.
 - Auto-approval approves; it does not merge. Enable auto-merge or a merge queue separately.
 - The `hold` label blocks Aider but not PR-Agent by default. To make `hold` stop PR-Agent as well,
@@ -515,7 +515,7 @@ After the callers and `renovate.json` are committed:
 | Workflow | File | Caller trigger | Caller permissions | Inputs | Secrets |
 |---|---|---|---|---|---|
 | PR Checks | `pr-checks.yml` | `pull_request` (+ `merge_group` if queued) | `contents: read`, `actions: write` | `node-version`, `run-lint`, `run-format-check`, `run-test`, `run-docker-build`, `docker-image-tag` | none |
-| PR Agent | `pr-agent.yml` | `pull_request` | `contents: read`, `issues: write`, `pull-requests: write` (add `checks: read` and `statuses: read` for `auto_approve`, plus `checks: write` for `publish_review_status`) | `max_inline_threads` (default `3`), `auto_approve` (default `false`), `max_changed_lines` (default `100`), `publish_review_status` (default `false`) | `REQUESTY_API_KEY` |
+| PR Agent | `pr-agent.yml` | `pull_request` | `contents: read`, `issues: write`, `pull-requests: write` (add `checks: read` and `statuses: read` for `auto_approve`, plus `checks: write` for `publish_review_status`) | `max_inline_threads` (default `3`), `auto_approve` (default `false`), `max_changed_lines` (default `300`), `publish_review_status` (default `false`) | `REQUESTY_API_KEY` |
 | Wait for PR Checks | `wait-for-checks.yml` | `pull_request` (called before PR Agent when `auto_approve` is on) | `actions: read` | `workflows` (default `pr-checks.yml`), `timeout_seconds` (default `1800`), `start_timeout_seconds` (default `600`), `poll_interval_seconds` (default `15`) | none |
 | Aider Fix | `aider-fix.yml` | `pull_request: labeled` | `contents: write`, `issues: write`, `pull-requests: write` | `model`, `api-base`, `aider-version`, `label`, `pr-agent-login`, `pr-agent-marker` (default `<!-- pr-agent-dedup:`), `max-changed-lines` (default `200`), `max-review-effort` (default `3`), `use-app-token` | `REQUESTY_API_KEY`; optional `AIDER_PUSH_TOKEN`, `PR_BOT_APP_ID`, `PR_BOT_PRIVATE_KEY` |
 | Release | `release.yml` | `push` to `main` (+ `workflow_dispatch`) | `contents`, `issues`, `pull-requests`, `packages`, `actions` write | `node-version` | `DEPLOY_KEY` |
