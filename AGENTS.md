@@ -15,11 +15,14 @@ workflow execution happens in consuming repositories.
   or `workflow_dispatch` triggers to them; triggers belong in the caller workflows. The single
   exception is `.github/workflows/pr-agent-self.yml`, the caller that reviews this repository's own
   pull requests.
-- The `on.workflow_call` inputs and secrets are a public contract. Adding optional inputs is
-  safe; renaming or removing them breaks consumers, so document such changes in `README.md`.
+- The `on.workflow_call` inputs, secrets, and permissions are a public contract. Adding optional
+  inputs is safe; renaming or removing them breaks consumers, so document such changes in
+  `README.md`. Declaring a new `permissions` scope in a shared workflow is also breaking: every
+  caller must grant it or workflow validation fails. Keep new scopes opt-in by inheriting the
+  caller's permissions, or add a separate workflow.
 - Never add secret values. Reference them as `${{ secrets.NAME }}` and document the name in
   `README.md`.
-- Update `README.md` whenever a workflow's inputs, secrets, or prerequisites change.
+- Update `README.md` whenever a workflow's inputs, secrets, permissions, or prerequisites change.
 - Reusable workflows are resolved from the default branch, so `main` must stay deployable.
 
 ## Layout

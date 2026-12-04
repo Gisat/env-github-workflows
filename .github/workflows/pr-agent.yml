@@ -27,21 +27,25 @@ on:
         default: 100
       publish_review_status:
         description: >-
-          Publish the merge recommendation as a separate "PR Agent - Review" check. On by
-          default to preserve existing behaviour; set to false to avoid a check that looks
-          like a duplicate of the Actions job. The verdict stays in the review summary either way.
+          Publish the merge recommendation as a separate "PR Agent - Review" check. Off by
+          default so a plain review needs no extra permissions; set to true to opt in. Requires
+          the caller to grant checks: write. When enabled, the verdict is also shown in the
+          review summary.
         required: false
         type: boolean
-        default: true
+        default: false
     secrets:
       REQUESTY_API_KEY:
         required: true
 
-permissions:
-  contents: read
-  issues: write
-  pull-requests: write
-  checks: write
+# Permissions are inherited from the caller so this workflow stays backward compatible. A plain
+# review needs contents: read, issues: write and pull-requests: write; only auto_approve or
+# publish_review_status need checks: write. Declaring a block here would make the highest scope a
+# hard requirement for every caller, which broke callers that only wanted a review.
+#
+# Because there is no cap here, callers must grant the minimum on the job that calls this
+# workflow (a reusable workflow receives the calling job's permissions). Do not let a broad
+# workflow-level token reach PR-Agent, which processes untrusted PR text.
 
 concurrency:
   group: pr-agent-${{ github.event.pull_request.number }}
@@ -88,13 +92,17 @@ jobs:
       # deterministic check. Requires a full review, green CI on the reviewed head, a current
       # head, human authors, no sensitive paths, and a diff within max_changed_lines.
       # GITHUB_TOKEN can submit the approving review only when the repository or organisation
-      # allows "GitHub Actions to create and approve pull requests".
+      # allows "GitHub Actions to create and approve pull requests", and only when the caller
+      # grants checks: write.
+      # Both gated features are off by default, so a plain review needs no checks permission.
+      # Deterministic risk checks stay on (PR-Agent's default) so plain reviews still flag
+      # sensitive paths and risky shapes, and so a published verdict can be no_concerns_found.
       CONFIG__ENABLE_AUTO_APPROVAL: ${{ inputs.auto_approve }}
-      PR_REVIEWER__REQUIRE_MERGE_RECOMMENDATION: "true"
-      PR_REVIEWER__REQUIRE_RISK_ASSESSMENT: "true"
+      PR_REVIEWER__REQUIRE_MERGE_RECOMMENDATION: ${{ inputs.auto_approve || inputs.publish_review_status }}
+      PR_REVIEWER__REQUIRE_RISK_ASSESSMENT: ${{ inputs.auto_approve }}
       # PR-Agent hardcodes the name "PR Agent - Review", which reads as a duplicate of the
-      # Actions job (review / pr_agent), so the caller can opt out. The verdict still appears
-      # in the review summary and still gates auto-approval either way.
+      # Actions job (review / pr_agent), so publishing it is opt-in. When either feature is
+      # enabled the verdict also appears in the review summary and gates auto-approval.
       PR_REVIEWER__PUBLISH_MERGE_RECOMMENDATION_STATUS: ${{ inputs.publish_review_status }}
       PR_REVIEWER__ENABLE_RISK_CHECKS: "true"
       PR_REVIEWER__MAX_CHANGED_LINES: ${{ inputs.max_changed_lines }}
