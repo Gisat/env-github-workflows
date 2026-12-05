@@ -15,11 +15,27 @@ on:
         description: >-
           Submit an approving review when the full review ends with no_concerns_found and every
           deterministic gate passes. Off by default; set to true to opt in. Requires the caller
-          to grant checks: read and statuses: read, and to run after CI completes (see
-          wait-for-checks.yml) so the gate does not see pending CI.
+          to grant checks: read and statuses: read (statuses: write when require_ci is false),
+          and, when require_ci is true, to run after CI completes (see wait-for-checks.yml) so
+          the gate does not see pending CI. The caller must not cancel the review run: a
+          cancelled run leaves a cancelled check run on the head, which the CI gate counts as a
+          failure and which cannot be removed.
         required: false
         type: boolean
         default: false
+      require_ci:
+        description: >-
+          When false, publish a success commit status named `pr-agent/ci-deferred` on the PR
+          head before the review, so PR-Agent's deterministic CI gate passes and CI is enforced
+          by branch protection instead. Only honored when the PR base is not the repository
+          default branch; on the default branch the status is not published and auto-approval
+          fails closed. Use this only when branch protection requires the CI checks; otherwise a
+          red CI can be merged on PR-Agent's approval alone. Auto-approval still requires the
+          review to find no issues and every other deterministic gate to pass. Requires the
+          caller to grant `statuses: write` on the job that calls this workflow.
+        required: false
+        type: boolean
+        default: true
       max_changed_lines:
         description: >-
           Maximum number of changed lines for auto-approval. Larger pull requests are still
@@ -43,10 +59,11 @@ on:
 # Permissions are inherited from the caller so this workflow stays backward compatible. A plain
 # review needs contents: read, issues: write and pull-requests: write; auto_approve adds
 # checks: read plus statuses: read (PR-Agent reads the reviewed head's CI through both check runs
-# and the combined commit-status API), and publish_review_status adds checks: write to create the
-# "PR Agent - Review" check (write also covers the auto-approval read). Declaring a block here
-# would make the highest scope a hard requirement for every caller, which broke callers that only
-# wanted a review.
+# and the combined commit-status API). Only require_ci: false adds statuses: write, to publish
+# `pr-agent/ci-deferred` (write also covers the read). publish_review_status adds checks: write to
+# create the "PR Agent - Review" check (write also covers the auto-approval read). Declaring a
+# block here would make the highest scope a hard requirement for every caller, which broke callers
+# that only wanted a review.
 #
 # Because there is no cap here, callers must grant the minimum on the job that calls this
 # workflow (a reusable workflow receives the calling job's permissions). Do not let a broad
@@ -114,6 +131,8 @@ jobs:
       # permission.
       # Deterministic risk checks stay on (PR-Agent's default) so plain reviews still flag
       # sensitive paths and risky shapes, and so a published verdict can be no_concerns_found.
+      # require_ci: false publishes a success status before the review so the CI gate passes;
+      # CI is then enforced by branch protection and the other deterministic gates still apply.
       CONFIG__ENABLE_AUTO_APPROVAL: ${{ inputs.auto_approve }}
       PR_REVIEWER__REQUIRE_MERGE_RECOMMENDATION: ${{ inputs.auto_approve || inputs.publish_review_status }}
       PR_REVIEWER__REQUIRE_RISK_ASSESSMENT: ${{ inputs.auto_approve }}
@@ -187,6 +206,32 @@ jobs:
         run: |
           if ! [[ "$MAX_INLINE_THREADS" =~ ^[1-9][0-9]*$ ]]; then
             echo "::error::max_inline_threads must be a positive integer (got '$MAX_INLINE_THREADS')"
+            exit 1
+          fi
+      # require_ci: false is an explicit policy decision to defer CI to branch protection. It
+      # is only safe when branch protection requires the CI checks; otherwise a red CI could be
+      # merged on PR-Agent's approval alone.
+      # PR-Agent's CI gate is deterministic and fails closed on "none". Publish a visible success
+      # status that says CI is deferred, so the gate can pass while the review findings and the
+      # other deterministic gates still decide auto-approval. The status is a policy marker, not
+      # a claim that CI ran.
+      - name: Mark CI as deferred to branch protection
+        # Fail closed if a caller sets require_ci: false on the default branch (which runs CI):
+        # only defer CI for bases that genuinely have no CI, such as a stacked next/* branch.
+        if: ${{ inputs.auto_approve && !inputs.require_ci && github.event.pull_request.base.ref != github.event.repository.default_branch }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          if ! gh api --method POST "repos/$REPO/statuses/$HEAD_SHA" \
+            -f state=success \
+            -f context='pr-agent/ci-deferred' \
+            -f description='CI is enforced by branch protection; PR-Agent auto-approval is based on the review.' \
+            -f target_url="$RUN_URL" >/dev/null; then
+            echo "::error::Could not publish pr-agent/ci-deferred. Grant statuses: write on the job that calls pr-agent.yml when require_ci is false."
             exit 1
           fi
       # The runtime image is pinned to an immutable digest, not a moving tag. The action
