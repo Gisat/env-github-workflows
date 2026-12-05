@@ -42,8 +42,10 @@ consuming-repo/.github/workflows/pr-checks.yml   (caller: trigger + permissions 
    `.releaserc.json`, GitHub App, etc.).
 
 The shared workflows use `github.repository` and `github.ref` from the caller, so they operate on
-the calling repository. They assume the default branch is `main`; pass different values through
-inputs where available, otherwise adapt the workflow here.
+the calling repository. The PR Agent caller detects the default branch at runtime with
+`github.event.repository.default_branch`, so its CI wait and `require_ci` gating work on `main` or
+`master`. Workflow triggers (`on:`) cannot use expressions, so set the literal `branches` in the PR
+Checks and Release caller examples to the repository's default branch.
 
 ## Repository access
 
@@ -58,7 +60,7 @@ organization.
 |----------|------|----------------------------|
 | [Sync GitHub Issues to Notion](#sync-github-issues-to-notion) | `issues-sync.yml` | `schedule` (+ `workflow_dispatch`) |
 | [PR Agent](#pr-agent) | `pr-agent.yml` | `pull_request` |
-| [Wait for PR Checks](#wait-for-pr-checks) | `wait-for-checks.yml` | `pull_request` (prerequisite for PR Agent auto-approval) |
+| [Wait for PR Checks](#wait-for-pr-checks) | `wait-for-checks.yml` | `pull_request` (prerequisite for PR Agent auto-approval on PRs where CI runs) |
 | [Aider Fix](#aider-fix) | `aider-fix.yml` | `pull_request` (`labeled`) |
 | [PR Checks](#pr-checks) | `pr-checks.yml` | `pull_request` |
 | [Release](#release) | `release.yml` | `push` to `main` (+ `workflow_dispatch`) |
@@ -142,26 +144,42 @@ jobs:
       REQUESTY_API_KEY: ${{ secrets.REQUESTY_API_KEY }}
 ```
 
+Do not add a caller-level `concurrency` group with `cancel-in-progress: true`: cancelling the
+caller run also cancels the called review job and leaves a cancelled `review / pr_agent` check
+run on the PR head, which PR-Agent counts as a CI failure. See
+[Auto-approval](#auto-approval) for why the workflow serializes reviews instead.
+
 Add `checks: read` and `statuses: read` to the caller's `permissions` when enabling
-`auto_approve`; add `checks: write` when enabling `publish_review_status` (write also covers the
-auto-approval read if both are on). PR-Agent reads the reviewed head's CI through both the
-check-runs and the combined commit-status API, and an explicit `permissions:` block sets every
-unlisted scope to `none`, so omitting `statuses` makes the combined-status call fail with
-`403 Resource not accessible by integration` and the CI gate reports `status unavailable`. The
-shared workflow does not declare its own `permissions` block; it inherits the token scopes from the
-job that calls it, so a plain review needs no checks or statuses access. Grant only the scopes
-PR-Agent needs, and set them on the calling job; do not let a broad workflow-level token reach
-PR-Agent, which processes untrusted PR text.
+`auto_approve`; use `statuses: write` instead only when setting `require_ci: false` (write covers
+the read and lets the workflow publish the `pr-agent/ci-deferred` status for PRs with no CI). Add
+`checks: write` when enabling `publish_review_status` (write also covers the auto-approval read).
+PR-Agent reads the reviewed head's CI through both the check-runs and the combined commit-status
+API, and an explicit
+`permissions:` block sets every unlisted scope to `none`, so omitting `statuses` makes the
+combined-status call fail with `403 Resource not accessible by integration` and the CI gate reports
+`status unavailable`. The shared workflow does not declare its own `permissions` block; it inherits
+the token scopes from the job that calls it, so a plain review needs no checks or statuses access.
+Grant only the scopes PR-Agent needs, and set them on the calling job; do not let a broad
+workflow-level token reach PR-Agent, which processes untrusted PR text.
 
 **Inputs**
 
 | Input | Required | Default | Purpose |
 |-------|----------|---------|---------|
 | `max_inline_threads` | no | `3` | Maximum number of findings reported per review (PR-Agent's `num_max_findings`), which also bounds the inline threads posted. Must be a positive integer; the workflow fails before reviewing otherwise. |
-| `auto_approve` | no | `false` | Submit an approving review when the gated checks pass. Opt-in: set to `true` to enable; keep `false` for review-only or shadow mode. Also call [`wait-for-checks.yml`](#wait-for-pr-checks) before the review so CI has finished. |
+| `auto_approve` | no | `false` | Submit an approving review when the gated checks pass. Opt-in: set to `true` to enable; keep `false` for review-only or shadow mode. When CI runs (PRs to the default branch), also call [`wait-for-checks.yml`](#wait-for-pr-checks) before the review so CI has finished; PRs with no CI skip it. |
+| `require_ci` | no | `true` | Keep `true` when CI runs (PRs to the default branch) so the gate reads the finished CI. Set `false` for PRs with no CI (for example a stacked `next/*` base): the workflow publishes a visible `pr-agent/ci-deferred` success status so the gate passes and branch protection enforces CI. Only honored off the default branch; on the default branch the status is not published and auto-approval fails closed. `false` does not override pending or failing check runs. Requires `statuses: write`. |
 | `max_changed_lines` | no | `300` | Maximum changed lines for auto-approval. Larger pull requests are reviewed but never auto-approved. |
 | `publish_review_status` | no | `false` | Publish the merge recommendation as a separate `PR Agent - Review` check. Opt-in: set to `true` and grant `checks: write`. When enabled, the verdict is also shown in the review summary. |
 
+> **PRs with and without CI:** call [`wait-for-checks.yml`](#wait-for-pr-checks) and keep
+> `require_ci: true` when CI runs (PRs to the default branch), so the review starts after CI completes and the
+> gate reads the finished result. Set `require_ci: false` only when the base has no CI (for example
+> a stacked `next/*` PR): it publishes a visible `pr-agent/ci-deferred` status so the gate passes,
+> while branch protection enforces CI on the merge. It does not claim CI ran and does not override a
+> pending or failing check run. See
+> [Deferring CI to branch protection](#deferring-ci-to-branch-protection).
+>
 > **Upgrade note:** `publish_review_status` previously defaulted to `true`. It now defaults to
 > `false`, so an existing caller that relied on the `PR Agent - Review` check must set
 > `publish_review_status: true` and grant `checks: write`; otherwise the check is no longer
@@ -180,14 +198,17 @@ PR-Agent, which processes untrusted PR text.
 - The caller must trigger on `pull_request`. The shared workflow's `concurrency` group and its
   skip condition read `github.event.pull_request`, which only exist for pull-request events.
 - The caller must grant `contents: read`, `issues: write`, and `pull-requests: write`. Add
-  `checks: read` and `statuses: read` when enabling `auto_approve` (needed to read check runs and
-  the combined commit status in `get_head_ci_status`), and add `checks: write` when enabling
-  `publish_review_status` (needed to publish the `PR Agent - Review` check; write also covers the
-  auto-approval read). The shared workflow inherits the calling job's permissions, so a caller that
-  grants only the three base scopes keeps the plain review behaviour.
+  `checks: read` and `statuses: read` when enabling `auto_approve`: the gate reads check runs and
+  the combined commit status in `get_head_ci_status`. Use `statuses: write` instead of
+  `statuses: read` only when setting `require_ci: false`; write covers the read and also publishes
+  `pr-agent/ci-deferred` for PRs with no CI. Add `checks: write` when
+  enabling `publish_review_status` (needed to publish the `PR Agent - Review` check; write also
+  covers the auto-approval read). The shared workflow inherits the calling job's permissions, so a
+  caller that grants only the three base scopes keeps the plain review behaviour.
 - When `auto_approve` is enabled, call [`wait-for-checks.yml`](#wait-for-pr-checks) before the
-  review job. The wait job needs `actions: read` on the calling job; it does not need the review
-  job's scopes.
+  review job for PRs where CI runs (for example gate the wait job on `github.base_ref == github.event.repository.default_branch`).
+  The wait job needs `actions: read`; it does not need the review job's scopes. PRs with no CI skip
+  the wait and set `require_ci: false` instead.
 - The repository or organisation must allow **GitHub Actions to create and approve pull requests**
   (Settings → Actions → General → Workflow permissions). Without it, PR-Agent reviews but cannot
   submit the approving review. For an organisation-wide GitHub App identity, extend the workflow to
@@ -208,6 +229,10 @@ event-triggered workflow in this repository.
 - Pushes trigger a full `/review`, not an incremental `/review -i`. Incremental reviews only see
   the delta since the previous run and produced false positives that claimed surviving code had
   been removed.
+- Reviews are serialized per pull request instead of cancelling a superseded run. A cancelled
+  check run on the reviewed head is counted as a CI failure and cannot be removed, so
+  `pr-agent.yml` waits for the in-flight review instead. A new push waits for the current review;
+  a newer pending run replaces an older pending one.
 - Every review posts findings inline. `persistent_inline_comments` fingerprints each finding and
   `persistent_finding_state` makes the model repeat still-open findings verbatim, so a finding
   that already has a thread is skipped instead of re-posted on later runs. A genuinely new finding
@@ -233,7 +258,8 @@ these hold:
 
 - the review is a full review, not an incremental one;
 - every file was reviewed; no chunk failed and no file was truncated;
-- CI on the reviewed head is green;
+- CI on the reviewed head is green, or the PR has no CI and `require_ci: false` published
+  `pr-agent/ci-deferred` (branch protection then enforces CI);
 - the head is current with its base;
 - all authors are human;
 - no sensitive paths or risky changes were touched;
@@ -247,18 +273,45 @@ is withdrawn on every push and granted again only after a clean full re-review.
 
 The CI gate reads the reviewed head through both the check-runs and the combined commit-status API,
 so the caller must grant `checks: read` and `statuses: read` (`checks: write` also covers the read
-when `publish_review_status` is enabled). If the status cannot be read (for
-example `statuses` resolves to `none`, or the API returns 403), the gate reports `status
-unavailable` and the verdict is `needs_review`, never `no_concerns_found`. The gate also treats any
-in-progress check run as `pending`, so a review that runs while CI is still executing cannot
-approve. PR-Agent evaluates CI once and does not re-evaluate when CI finishes.
+when `publish_review_status` is enabled; use `statuses: write` instead of `statuses: read` only
+when setting `require_ci: false`, because write also publishes `pr-agent/ci-deferred` for PRs with
+no CI). If the status cannot be read (for example `statuses`
+resolves to `none`, or the API returns 403), the gate reports `status unavailable` and the verdict
+is `needs_review`, never `no_concerns_found`. The gate also treats any in-progress check run as
+`pending`, so a review that runs while CI is still executing cannot approve. PR-Agent evaluates CI
+once and does not re-evaluate when CI finishes.
+
+A `cancelled` check run on the reviewed head is also counted as a failure. A check run cannot be
+deleted, so one superseded run would veto auto-approval for that head SHA forever. For that
+reason `pr-agent.yml` serializes reviews per pull request instead of cancelling an in-flight one:
+a new push waits behind the current review, and a newer pending run replaces an older pending
+one. Do not add a caller-level `concurrency` group with `cancel-in-progress: true`: cancelling
+the caller run also cancels the called review job and recreates the cancelled check run. The same
+applies to any other workflow that publishes check runs on the PR head; `pr-checks.yml` and
+`aider-fix.yml` also serialize instead of cancelling.
+
+Set `require_ci: false` only for a PR whose base has no CI (for example a `next/*` stack base).
+The workflow publishes a visible `pr-agent/ci-deferred` success status before the review, so
+PR-Agent's CI gate passes; branch protection still blocks the merge when a required CI check is
+red. This does not override a pending or failing check run, so where CI runs (PRs to the default branch) keep
+`require_ci: true` and call `wait-for-checks.yml` so the review starts after CI completes. PR-Agent
+`0.51.0` has no setting to skip the gate, so the status is the supported way to express the
+no-CI policy; it is visible in the PR checks list, not hidden. The review findings, human-author
+check, sensitive-path/risk checks, changed-line cap, and staleness check still decide
+auto-approval. Do not use `require_ci: false` unless branch protection requires the CI checks.
+
+If a head SHA already has a cancelled check run from an earlier run, re-run that workflow run
+(`gh run rerun <run-id>`, or **Re-run jobs** in the Actions UI) so its check run is replaced, or
+push a new commit to create a new head SHA. Both paths are covered in the
+[onboarding troubleshooting guide](docs/onboarding-new-repository.md#7-troubleshooting).
 
 Because `pr-agent.yml` reads `github.event.pull_request` for its concurrency group, job condition,
 and PR context, it only works on `pull_request` events. A `workflow_run` or `check_suite: completed`
 caller has no `github.event.pull_request` and cannot drive the reusable workflow. Run
-[`wait-for-checks.yml`](#wait-for-pr-checks) before the review job instead: the review then starts
-after CI completes, so auto-approval can succeed on the first pass without a per-repository wait
-loop.
+[`wait-for-checks.yml`](#wait-for-pr-checks) before the review job for PRs where CI runs: the review
+then starts after CI completes, so auto-approval can succeed on the first pass without a
+per-repository wait loop. Gate the wait on the base branch, and set `require_ci: false` for PRs with
+no CI.
 
 ```yaml
 name: PR Agent
@@ -272,16 +325,21 @@ permissions:
   issues: write
   pull-requests: write
   checks: read
-  statuses: read
+  # statuses: write covers the read the CI gate needs and publishes pr-agent/ci-deferred
+  # for PRs with no CI.
+  statuses: write
 
-# Distinct from the reusable pr-agent.yml group (pr-agent-<number>). Reusing that name here
-# would put the caller run in the same concurrency group as the called workflow and cancel it.
-concurrency:
-  group: pr-agent-wait-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+# Do not add a caller-level concurrency group with cancel-in-progress: true. Cancelling this
+# run also cancels the called pr-agent.yml job and leaves a cancelled `review / pr_agent` check
+# run on the PR head. PR-Agent counts a cancelled check run as a CI failure and a check run
+# cannot be deleted, so that head SHA could never auto-approve. pr-agent.yml serializes reviews
+# per PR instead of cancelling them.
 
 jobs:
+  # PR Checks runs only on PRs to the default branch (main or master). Wait for it there;
+  # stacked PRs (next/*) have no CI and skip the wait.
   wait-for-checks:
+    if: ${{ github.base_ref == github.event.repository.default_branch }}
     permissions:
       actions: read
     uses: Gisat/env-github-workflows/.github/workflows/wait-for-checks.yml@main
@@ -290,21 +348,25 @@ jobs:
 
   review:
     needs: wait-for-checks
-    # Run even if the wait timed out or failed, so PR-Agent still reviews and vetoes
-    # auto-approval on pending CI. This also keeps the review job running for fork/bot PRs,
-    # which pr-agent.yml skips internally.
+    # Run even when the wait was skipped for a stacked PR.
     if: ${{ !cancelled() }}
     uses: Gisat/env-github-workflows/.github/workflows/pr-agent.yml@main
     with:
       auto_approve: true
+      # default branch: CI runs, so require it (the wait above made it complete).
+      # stacked: no CI, so publish pr-agent/ci-deferred and let branch protection enforce CI.
+      require_ci: ${{ github.base_ref == github.event.repository.default_branch }}
     secrets:
       REQUESTY_API_KEY: ${{ secrets.REQUESTY_API_KEY }}
 ```
 
-The wait job polls the most recent run of each named workflow for the PR head SHA. It succeeds even
-when CI fails or the wait times out, because the review should still run; the CI gate then vetoes
-auto-approval on red or pending CI. For PRs from forks and bot-authored PRs, the wait job runs but
-`pr-agent.yml` skips the review internally, so no approval is attempted.
+This one caller covers both cases. On PRs to the default branch the wait runs and `require_ci` is `true`, so
+PR-Agent approves only after CI has finished and is green. On stacked PRs (`next/*`) the wait is
+skipped, `require_ci` is `false`, and the published `pr-agent/ci-deferred` status lets the review
+approve without CI while branch protection governs the stack trunk. PR-Agent's gate still vetoes on
+a pending or failing check run and does not re-evaluate, which is why the wait is required wherever
+CI runs. See [Deferring CI to branch protection](#deferring-ci-to-branch-protection) for the
+no-CI case.
 
 Publishing the merge recommendation as a separate `PR Agent - Review` check is opt-in
 (`publish_review_status: true`, plus `checks: write` in the caller). It reports success for
@@ -312,8 +374,8 @@ Publishing the merge recommendation as a separate `PR Agent - Review` check is o
 hardcodes that name, so it can look like a duplicate of the `review / pr_agent` Actions job. When
 either `auto_approve` or `publish_review_status` is enabled, the verdict also appears in the
 review summary; with both off, the review has no merge recommendation. Auto-approval is also off
-by default; set `auto_approve: true` (and grant `checks: read` and `statuses: read`) to enable the
-approving review.
+by default; set `auto_approve: true` (and grant `checks: read` and `statuses: read`, or
+`statuses: write` when `require_ci: false`) to enable the approving review.
 
 ---
 
@@ -323,7 +385,8 @@ Waits for the caller's CI workflows to finish before a dependent job runs. It ex
 `pr-agent.yml` can auto-approve on the first pass: PR-Agent reads CI once, so a review that starts
 concurrently with PR Checks sees `pending` and vetoes auto-approval. Call this workflow from the
 same `pull_request` workflow and put the review job behind `needs:`; see the
-[PR Agent](#pr-agent) auto-approval pattern.
+[PR Agent](#pr-agent) auto-approval pattern. Run it only for PRs where CI runs (gate it on the base
+branch); PRs with no CI skip it and set `require_ci: false`.
 
 **Inputs**
 
@@ -340,6 +403,9 @@ same `pull_request` workflow and put the review job behind `needs:`; see the
 |--------|---------|
 | `conclusion` | `success` when every waited-for workflow succeeded, `skipped` when at least one never started within `start_timeout_seconds` (path-filtered or absent), `failure` when at least one completed with another conclusion, `unknown` when the wait timed out. |
 
+This output is available to callers that want to gate on CI; PRs with no CI skip the wait and use
+`require_ci: false` on `pr-agent.yml` instead.
+
 **Prerequisites**
 
 - Call from a `pull_request` event; the head SHA comes from
@@ -347,9 +413,15 @@ same `pull_request` workflow and put the review job behind `needs:`; see the
 - Grant `actions: read` on the calling job. The shared workflow inherits the calling job's
   permissions and declares none of its own, so a plain review job's broader scopes do not reach the
   wait job.
-- If the caller adds a workflow-level `concurrency` group, do not reuse the reusable workflow's
-  `pr-agent-<number>` name. Use a distinct group such as `pr-agent-wait-<number>`; sharing the name
-  puts the caller run and the called workflow in the same group and cancels one of them.
+- Do not add a caller-level `concurrency` group with `cancel-in-progress: true` to the workflow
+  that calls PR Agent. Cancelling the caller run also cancels the called review job and leaves a
+  cancelled `review / pr_agent` check run on the PR head, which PR-Agent counts as a CI failure.
+  If a group is required, use a distinct name such as `pr-agent-wait-<number>` and keep
+  `cancel-in-progress: false`.
+- Call this wait only for PRs where CI runs (for example gate the wait job on
+  `github.base_ref == github.event.repository.default_branch`). PRs with no CI skip it and set `require_ci: false`; the review can
+  run immediately and branch protection is the CI gate. See
+  [Deferring CI to branch protection](#deferring-ci-to-branch-protection).
 
 **Behaviour to be aware of**
 
@@ -365,6 +437,39 @@ same `pull_request` workflow and put the review job behind `needs:`; see the
   the wait observe its own run, which cannot finish until the review does, so it times out. If the
   checks and the review are jobs in one caller file, use `needs:` on the checks job instead.
 - This workflow does not replace `pr-checks.yml`; it only observes its run.
+
+---
+
+## Deferring CI to branch protection
+
+PR-Agent 0.51.0's deterministic CI gate cannot be disabled directly. For a PR whose base has no
+CI (for example a stacked `next/*` PR), set `require_ci: false`. Before the review, the workflow
+publishes a visible `pr-agent/ci-deferred` success commit status on the PR head; PR-Agent's gate
+then passes, while branch protection still blocks the merge when a required CI check is red.
+
+`require_ci: false` only covers the "no CI at all" case. It does not override a pending or failing
+check run, and PR-Agent does not re-evaluate, so a review that races CI still vetoes. Where CI runs
+(PRs to the default branch), keep `require_ci: true` and call `wait-for-checks.yml` before the review so CI has
+finished.
+
+- **Prerequisite:** branch protection must require the CI checks. Without that, `require_ci: false`
+  can let a red-CI PR merge on PR-Agent's approval alone.
+- `require_ci: false` is honored only when the PR base is not the repository default branch. On the
+  default branch the workflow does not publish the status, so auto-approval fails closed instead of
+  masking a pending or red CI.
+- Grant `statuses: write` on the job that calls `pr-agent.yml`; write also covers the read
+  auto-approval needs.
+- Keep the `wait-for-checks` job for PRs where CI runs, gated on the base branch. Skip it only for
+  PRs with no CI, which set `require_ci: false`.
+- The status is a policy marker, not a claim that CI ran. It appears in the PR checks list as
+  `pr-agent/ci-deferred`.
+- A cancelled check run still counts as a failure even with `pr-agent/ci-deferred`; that is why
+  `pr-agent.yml`, `pr-checks.yml`, and `aider-fix.yml` serialize instead of cancelling.
+- For a stack base such as `next/*` with no CI, `require_ci: false` is the right setting; there is
+  no CI to require. The stack trunk's own branch protection governs its merge.
+
+For PRs to the default branch, keep `require_ci: true` (the default) and call `wait-for-checks.yml` before the
+review.
 
 ---
 
@@ -508,6 +613,9 @@ name: PR Checks
 
 on:
   pull_request:
+    # PR Checks runs for PRs to the default branch only. Set `branches` to your default branch
+    # (`main` or `master`); workflow triggers cannot use expressions. Stack layers targeting
+    # next/* intentionally have no CI; PR-Agent's require_ci: false handles their auto-approval.
     branches: [main]
 
 permissions:
@@ -542,6 +650,16 @@ jobs:
 - A `Dockerfile` at the repository root when `run-docker-build` is left enabled.
 - The caller must grant `contents: read` and `actions: write` (`actions: write` is required by the
   `type=gha` Docker cache).
+
+**Behaviour to be aware of**
+
+- Runs are serialized for the same PR ref instead of cancelling an in-flight run. A cancelled run
+  leaves `cancelled` check runs on the PR head, and PR-Agent's auto-approval CI gate counts them
+  as failures; check runs cannot be deleted. A new push waits for the in-flight run, and only the
+  latest pending run is kept.
+- PR Checks is intentionally limited to the default branch for stacked pull requests. Stack layers
+  targeting `next/*` have no CI run; set `require_ci: false` in the PR Agent caller for those
+  layers. See [Deferring CI to branch protection](#deferring-ci-to-branch-protection).
 
 ---
 

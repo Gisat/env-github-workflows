@@ -6,6 +6,14 @@ name: Wait for PR Checks
 # Call this workflow before the review job so the review starts after CI completes, without
 # copying a wait loop into every repository.
 #
+# When CI is deferred to branch protection (require_ci: false on pr-agent.yml), do not call this
+# wait; the review can run immediately and branch protection is the CI gate. This wait is only
+# needed when require_ci is true.
+#
+# Do not put this workflow or the review in a caller-level concurrency group with
+# `cancel-in-progress: true`: cancelling the caller run cancels the called review job and leaves
+# a cancelled check run on the PR head, which the CI gate counts as a failure.
+#
 # This workflow is not a trigger. Call it from the caller's pull_request workflow:
 #
 #   jobs:
@@ -26,7 +34,8 @@ on:
           Comma- or whitespace-separated workflow file names to wait for, for example
           "pr-checks.yml, codeql.yml". Defaults to pr-checks.yml. Each must be a separate
           workflow file from the caller that runs this job; naming the caller's own file would
-          wait on its own run. If checks and review share one file, use needs: instead.
+          wait on its own run. If checks and review share one file, use needs: instead. When CI
+          is deferred to branch protection (require_ci: false), do not use this wait.
         required: false
         type: string
         default: pr-checks.yml
