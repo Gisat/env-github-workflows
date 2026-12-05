@@ -6,6 +6,10 @@ name: Wait for PR Checks
 # Call this workflow before the review job so the review starts after CI completes, without
 # copying a wait loop into every repository.
 #
+# Do not put this workflow or the review in a caller-level concurrency group with
+# `cancel-in-progress: true`: cancelling the caller run cancels the called review job and leaves
+# a cancelled check run on the PR head, which the CI gate counts as a failure.
+#
 # This workflow is not a trigger. Call it from the caller's pull_request workflow:
 #
 #   jobs:

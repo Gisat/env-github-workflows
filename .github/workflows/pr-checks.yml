@@ -33,8 +33,13 @@ permissions:
   actions: write
 
 concurrency:
+  # Do not cancel an in-flight run on the same PR head. A cancelled run leaves `cancelled` check
+  # runs on the head, and PR-Agent's auto-approval CI gate counts `cancelled` as a failure; check
+  # runs cannot be deleted. New pushes therefore queue behind the in-flight run (GitHub keeps
+  # only the latest pending run) instead of cancelling it. This is slower than cancelling stale
+  # CI, but it keeps the reviewed head free of cancelled checks.
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   lint:

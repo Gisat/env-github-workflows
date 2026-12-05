@@ -70,8 +70,11 @@ permissions:
   pull-requests: write
 
 concurrency:
+  # Do not cancel an in-flight fix on the same PR head: a cancelled run leaves a `cancelled`
+  # check run that PR-Agent's auto-approval CI gate counts as a failure, and check runs cannot
+  # be deleted. A second label event queues behind the running fix instead.
   group: aider-fix-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   fix:

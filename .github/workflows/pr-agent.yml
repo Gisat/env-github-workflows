@@ -56,8 +56,16 @@ concurrency:
   # The group name is part of the caller contract: callers must not reuse `pr-agent-<number>`
   # for their own concurrency group, or the caller run and this called workflow land in the same
   # group and cancel each other. Use `pr-agent-wait-<number>` for a caller-side group.
+  #
+  # Cancellation is intentionally off. A cancelled run leaves a `cancelled` check run on the PR
+  # head, and PR-Agent's get_head_ci_status() counts `cancelled` as a CI failure. A check run
+  # cannot be deleted, so one superseded run would veto auto-approval for that head SHA forever.
+  # With cancellation off, a new run waits behind the in-flight one; GitHub keeps only the latest
+  # pending run, so a burst of pushes still reviews the newest head. Callers must not add a
+  # workflow-level `concurrency` group with `cancel-in-progress: true` for this workflow: that
+  # cancels the called job and recreates the same cancelled check run.
   group: pr-agent-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   pr_agent:
