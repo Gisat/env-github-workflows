@@ -1,5 +1,9 @@
 # Plan: Prevent superseded review runs from poisoning auto-approval (issue #17)
 
+> Historical note: this plan was implemented while `aider-fix.yml` existed. Aider Fix was later
+> removed from this repository, so the Aider-specific steps below no longer apply; the PR-Agent and
+> PR Checks serialization guidance remains in force.
+
 ## Context
 
 PR-Agent's `get_head_ci_status()` counts a `cancelled` check run as a CI failure. A check run
