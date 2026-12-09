@@ -117,9 +117,14 @@ jobs:
       CONFIG__PERSISTENT_INLINE_COMMENTS: "true"
       # Send more of the surrounding code with each hunk, and let PR-Agent expand to the
       # enclosing function, so a guard removed from one hunk can be checked against the
-      # code above it.
+      # code above and below it.
       CONFIG__ALLOW_DYNAMIC_CONTEXT: "true"
       CONFIG__PATCH_EXTRA_LINES_BEFORE: "40"
+      CONFIG__PATCH_EXTRA_LINES_AFTER: "20"
+      # Dynamic context walks upward to the enclosing function/class, but the default search
+      # cap is 10 lines, so it stops mid-body in long functions. Raise it so the model can
+      # reach the real enclosing block before concluding a guard or check is missing.
+      CONFIG__MAX_EXTRA_LINES_BEFORE_DYNAMIC_CONTEXT: "60"
       # Keep one persistent review summary and the finding state from earlier runs, so the
       # model repeats still-open findings verbatim and PR-Agent's fingerprint dedup skips
       # re-posting them. Only genuinely new or reintroduced findings open a new thread.
@@ -131,6 +136,10 @@ jobs:
       PR_REVIEWER__INLINE_KEY_ISSUES: "true"
       # Cap on findings reported per review (also bounds the inline threads posted).
       PR_REVIEWER__NUM_MAX_FINDINGS: ${{ inputs.max_inline_threads }}
+      # Drop findings the model reports below this confidence (0-10) before they are posted.
+      # 0 disables the check and keeps everything; 7 filters the "I cannot see enough context"
+      # findings that are the main source of false positives on a diff-only review.
+      PR_REVIEWER__MIN_FINDING_CONFIDENCE: "7"
       # Gated auto-approval. The model can veto an approval but cannot override a failed
       # deterministic check. Requires a full review, green CI on the reviewed head, a current
       # head, human authors, no sensitive paths or risky shapes, a diff within
