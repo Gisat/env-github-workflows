@@ -144,7 +144,8 @@ jobs:
     # for a review-only caller.
     with:
       auto_approve: true
-      max_changed_lines: 300
+      max_changed_lines: 400
+      max_changed_files: 20
       # default branch: CI runs, so require it (the wait above made it complete).
       # stacked: no CI, so publish pr-agent/ci-deferred and let branch protection enforce CI.
       require_ci: ${{ github.base_ref == github.event.repository.default_branch }}
@@ -309,9 +310,12 @@ string, and `required: true` only verifies that the caller passed it, not that i
 - Auto-approval is opt-in (`auto_approve: false` by default). It submits an approval only when the
   review is full, every file was reviewed, CI is green on the reviewed head (or `require_ci: false`
   published `pr-agent/ci-deferred` and branch protection enforces CI), the head is current with
-  its base, all authors are human, no sensitive paths were touched, changed lines are within
-  `max_changed_lines` (default `300`), model risk is `low`, the merge recommendation is
-  `no_concerns_found`, and there are no findings.
+  its base, all authors are human, no sensitive paths or risky shapes were touched, changed lines
+  are within `max_changed_lines` (default `400`, the evidence-based ceiling) and changed files are
+  within `max_changed_files` (default `20`), the `needs-human-review` label is absent, model risk
+  is `low`, the merge recommendation is `no_concerns_found`, and there are no findings. A PR above
+  either size cap is still reviewed but is labelled `needs-human-review` and is never
+  auto-approved; the label is also a gate, so auto-approval stays disabled until a human clears it.
 - Auto-approval approves; it does not merge. Enable auto-merge or a merge queue separately.
 - The `PR Agent - Review` check is opt-in (`publish_review_status: true`, plus `checks: write`).
   Do not require that check unless it is also published on `merge_group`.
@@ -458,7 +462,7 @@ After the callers and `renovate.json` are committed:
 | PR Agent does not run | Trigger is not `pull_request`, permissions are missing, or the PR is from a fork/bot. |
 | `PR Agent - Review` check is missing | `publish_review_status` is `false` (the default), or the caller did not grant `checks: write`. |
 | PR Agent cannot read CI status / auto-approval always vetoes | Caller did not grant `checks: read` and `statuses: read` (or `statuses: write` when `require_ci: false`), or CI on the reviewed head is not green. A missing `statuses` scope surfaces as `403 Resource not accessible by integration` and a `status unavailable` CI gate. |
-| PR Agent reviews but never auto-approves | The repository/organisation does not allow GitHub Actions to approve PRs; `checks: read` or `statuses: read` (or `statuses: write` when `require_ci: false`) is missing; where CI runs (PRs to the default branch), the caller did not run `wait-for-checks.yml`, so the review raced PR Checks and saw `pending` (PR-Agent does not re-evaluate on CI completion); the PR has findings, touches a sensitive path, exceeds `max_changed_lines`, has red/stale CI, is not current with base, is a draft, or the review was incremental. |
+| PR Agent reviews but never auto-approves | The repository/organisation does not allow GitHub Actions to approve PRs; `checks: read` or `statuses: read` (or `statuses: write` when `require_ci: false`) is missing; where CI runs (PRs to the default branch), the caller did not run `wait-for-checks.yml`, so the review raced PR Checks and saw `pending` (PR-Agent does not re-evaluate on CI completion); the PR has findings, touches a sensitive path, matches an `extra_risky_shapes` pattern, exceeds `max_changed_lines` or `max_changed_files`, has red/stale CI, is not current with base, is a draft, or the review was incremental. |
 | `CI on reviewed head: failed` but no workflow failed | An earlier run of a check-producing workflow on the same head SHA was cancelled (for example by a caller `concurrency` group with `cancel-in-progress: true`). PR-Agent counts `cancelled` as a failure and check runs cannot be deleted. Re-run the cancelled workflow run (`gh run rerun <run-id>`) so its check run is replaced, or push a new commit. Do not use `cancel-in-progress: true` on `pr-agent.yml` or `pr-checks.yml`. |
 | Auto-approval never happens on a PR with no CI | `require_ci: false` is not set (or `statuses: write` is missing), so PR-Agent's CI gate sees `none` and vetoes. Set `require_ci: false` and grant `statuses: write`; the workflow publishes `pr-agent/ci-deferred`. On a PR where CI runs, keep `require_ci: true` and run `wait-for-checks.yml`; `pr-agent/ci-deferred` does not override a pending or failing check run. See [Deferring CI to branch protection](../README.md#deferring-ci-to-branch-protection). |
 | PR Agent approved a PR with red CI and it could merge | Branch protection does not require the CI checks, so deferring CI (`require_ci: false`) is unsafe. Require the CI checks in branch protection, or set `require_ci: true` and use `wait-for-checks.yml` where CI runs. |
@@ -476,7 +480,7 @@ After the callers and `renovate.json` are committed:
 | Workflow | File | Caller trigger | Caller permissions | Inputs | Secrets |
 |---|---|---|---|---|---|
 | PR Checks | `pr-checks.yml` | `pull_request` (PRs to the default branch; + `merge_group` if queued) | `contents: read`, `actions: write` | `node-version`, `run-lint`, `run-format-check`, `run-test`, `run-docker-build`, `docker-image-tag` | none |
-| PR Agent | `pr-agent.yml` | `pull_request` | `contents: read`, `issues: write`, `pull-requests: write` (add `checks: read` and `statuses: read` for `auto_approve`, or `statuses: write` when `require_ci: false`; plus `checks: write` for `publish_review_status`) | `max_inline_threads` (default `3`), `auto_approve` (default `false`), `require_ci` (default `true`; set `false` for PRs with no CI), `max_changed_lines` (default `300`), `publish_review_status` (default `false`) | `REQUESTY_API_KEY` |
+| PR Agent | `pr-agent.yml` | `pull_request` | `contents: read`, `issues: write`, `pull-requests: write` (add `checks: read` and `statuses: read` for `auto_approve`, or `statuses: write` when `require_ci: false`; plus `checks: write` for `publish_review_status`) | `max_inline_threads` (default `3`), `auto_approve` (default `false`), `require_ci` (default `true`; set `false` for PRs with no CI), `max_changed_lines` (default `400`), `max_changed_files` (default `20`), `publish_review_status` (default `false`) | `REQUESTY_API_KEY` |
 | Wait for PR Checks | `wait-for-checks.yml` | `pull_request` (called before PR Agent for PRs where CI runs) | `actions: read` | `workflows` (default `pr-checks.yml`), `timeout_seconds` (default `1800`), `start_timeout_seconds` (default `600`), `poll_interval_seconds` (default `15`) | none |
 | Release | `release.yml` | `push` to `main` (+ `workflow_dispatch`) | `contents`, `issues`, `pull-requests`, `packages`, `actions` write | `node-version` | `DEPLOY_KEY` |
 | Issues sync | `issues-sync.yml` | `schedule` (+ `workflow_dispatch`) | none required | none | `NOTION_SYNC_APP_ID`, `NOTION_SYNC_APP_KEY`, `NOTION_TOKEN`, `NOTION_TASK_DS`, `NOTION_PROJECT_DS`, `NOTION_USERS_DS` |
