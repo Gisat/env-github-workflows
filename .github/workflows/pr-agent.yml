@@ -38,11 +38,21 @@ on:
         default: true
       max_changed_lines:
         description: >-
-          Maximum number of changed lines for auto-approval. Larger pull requests are still
-          reviewed but are never auto-approved.
+          Maximum number of changed (added + removed) lines for auto-approval. Larger pull
+          requests are still reviewed but are never auto-approved. 400 is the evidence-based
+          ceiling (defect detection falls above it); do not raise it further without
+          escape-rate, override-rate, and review-coverage data.
         required: false
         type: number
-        default: 300
+        default: 400
+      max_changed_files:
+        description: >-
+          Maximum number of changed files for auto-approval. Larger pull requests are still
+          reviewed but are never auto-approved. Bounds file spread, which a line cap alone
+          does not catch.
+        required: false
+        type: number
+        default: 20
       publish_review_status:
         description: >-
           Publish the merge recommendation as a separate "PR Agent - Review" check. Off by
@@ -123,7 +133,8 @@ jobs:
       PR_REVIEWER__NUM_MAX_FINDINGS: ${{ inputs.max_inline_threads }}
       # Gated auto-approval. The model can veto an approval but cannot override a failed
       # deterministic check. Requires a full review, green CI on the reviewed head, a current
-      # head, human authors, no sensitive paths, and a diff within max_changed_lines.
+      # head, human authors, no sensitive paths or risky shapes, a diff within
+      # max_changed_lines, and a file count within max_changed_files.
       # GITHUB_TOKEN can submit the approving review only when the repository or organisation
       # allows "GitHub Actions to create and approve pull requests", and only when the caller
       # grants checks: read and statuses: read.
@@ -133,7 +144,9 @@ jobs:
       # sensitive paths and risky shapes, and so a published verdict can be no_concerns_found.
       # require_ci: false publishes a success status before the review so the CI gate passes;
       # CI is then enforced by branch protection and the other deterministic gates still apply.
-      CONFIG__ENABLE_AUTO_APPROVAL: ${{ inputs.auto_approve }}
+      # CONFIG__ENABLE_AUTO_APPROVAL is set per run on the PR-Agent steps because it depends on
+      # the changed-file count checked below; the model still computes the merge recommendation
+      # and risk level for oversized PRs, it just cannot approve them.
       PR_REVIEWER__REQUIRE_MERGE_RECOMMENDATION: ${{ inputs.auto_approve || inputs.publish_review_status }}
       PR_REVIEWER__REQUIRE_RISK_ASSESSMENT: ${{ inputs.auto_approve }}
       # PR-Agent hardcodes the name "PR Agent - Review", which reads as a duplicate of the
@@ -141,6 +154,13 @@ jobs:
       # enabled the verdict also appears in the review summary and gates auto-approval.
       PR_REVIEWER__PUBLISH_MERGE_RECOMMENDATION_STATUS: ${{ inputs.publish_review_status }}
       PR_REVIEWER__ENABLE_RISK_CHECKS: "true"
+      # Pinned copy of PR-Agent 0.51.0's default sensitive_paths plus Gisat infra paths.
+      # PR-Agent replaces (does not merge) this list when set, so re-check it on every image
+      # upgrade and keep the defaults in sync.
+      PR_REVIEWER__SENSITIVE_PATHS: '[".github/workflows/**", ".github/actions/**", ".gitlab-ci.yml", "Jenkinsfile*", ".circleci/**", "azure-pipelines*.yml", ".travis.yml", "bitbucket-pipelines.yml", "*CODEOWNERS", ".pr_agent.toml", "package.json", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "requirements*.txt", "Pipfile", "Pipfile.lock", "pyproject.toml", "poetry.lock", "uv.lock", "Cargo.toml", "Cargo.lock", "go.mod", "go.sum", "pom.xml", "build.gradle*", "Gemfile", "Gemfile.lock", "composer.json", "composer.lock", "*Dockerfile*", "docker-compose*.yml", "docker-compose*.yaml", "*.dockerfile", "*.tf", "*.tfvars", "*.hcl", "*migrations*/**", "*migration*", "db/migrate/**", "alembic/**", "infra/**", "helm/**", "charts/**", "k8s/**", "kubernetes/**", "deploy/**", "ansible/**", "secrets/**", "*.pem", "*.key", ".env*"]'
+      # Deterministic risky-shape patterns scanned in added and removed diff lines. A match
+      # vetoes auto-approval but does not block the review. Tune per organisation.
+      PR_REVIEWER__EXTRA_RISKY_SHAPES: '["(?i)\\bDROP\\s+(TABLE|DATABASE|SCHEMA)\\b", "(?i)\\bTRUNCATE\\s+TABLE\\b", "(?i)--no-verify\\b", "(?i)\\bchmod\\s+777\\b", "(?i)\\brm\\s+-rf\\s+/", "(?i)NODE_TLS_REJECT_UNAUTHORIZED\\s*=\\s*0\\b", "(?i)rejectUnauthorized\\s*:\\s*false\\b", "(?i)\\bcurl\\b[^\\n|]*\\|\\s*(ba)?sh\\b", "(?i)\\bgit\\s+push\\s+(--force|-f)\\b"]'
       PR_REVIEWER__MAX_CHANGED_LINES: ${{ inputs.max_changed_lines }}
       # Only relevant if someone runs `/review -i` manually; push reviews are full reviews.
       PR_REVIEWER__REQUIRE_ALL_THRESHOLDS_FOR_INCREMENTAL_REVIEW: "false"
@@ -200,13 +220,109 @@ jobs:
       # A zero or fractional cap would reach PR-Agent as num_max_findings: 0 asks the
       # model for no findings, and a non-integer is not a valid cap. Fail before the
       # review runs instead of silently posting nothing.
-      - name: Validate max_inline_threads
+      - name: Validate numeric inputs
         env:
           MAX_INLINE_THREADS: ${{ inputs.max_inline_threads }}
+          MAX_CHANGED_LINES: ${{ inputs.max_changed_lines }}
+          MAX_CHANGED_FILES: ${{ inputs.max_changed_files }}
         run: |
-          if ! [[ "$MAX_INLINE_THREADS" =~ ^[1-9][0-9]*$ ]]; then
-            echo "::error::max_inline_threads must be a positive integer (got '$MAX_INLINE_THREADS')"
-            exit 1
+          for pair in \
+            "max_inline_threads=$MAX_INLINE_THREADS" \
+            "max_changed_lines=$MAX_CHANGED_LINES" \
+            "max_changed_files=$MAX_CHANGED_FILES"; do
+            name=${pair%%=*}
+            value=${pair#*=}
+            if ! [[ "$value" =~ ^[1-9][0-9]*$ ]]; then
+              echo "::error::$name must be a positive integer (got '$value')"
+              exit 1
+            fi
+          done
+      # Guard against local drift of the pinned sensitive_paths list. PR-Agent replaces (does not
+      # merge) its default when the list is set, so a dropped default silently weakens coverage.
+      # Assert the security-critical PR-Agent 0.51.0 defaults are still present; update this set
+      # in lockstep when bumping the image (see the pinned list above).
+      - name: Check sensitive_paths coverage
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          required = {
+              ".github/workflows/**", ".gitlab-ci.yml", "*CODEOWNERS", ".pr_agent.toml",
+              "package.json", "requirements*.txt", "pyproject.toml", "Cargo.toml",
+              "go.mod", "pom.xml", "Gemfile", "composer.json", "*Dockerfile*",
+              "docker-compose*.yml", "*.tf", "*migrations*/**", "db/migrate/**", "alembic/**",
+          }
+          try:
+              pinned = set(json.loads(os.environ["PR_REVIEWER__SENSITIVE_PATHS"]))
+          except Exception as exc:
+              sys.exit(f"::error::PR_REVIEWER__SENSITIVE_PATHS is not a JSON list: {exc}")
+          missing = sorted(required - pinned)
+          if missing:
+              sys.exit("::error::Pinned sensitive_paths is missing PR-Agent defaults: " + ", ".join(missing))
+          print(f"sensitive_paths coverage OK ({len(pinned)} patterns)")
+          PY
+      # Auto-approval is capped by both changed lines and changed files. PR-Agent enforces the
+      # line cap itself; this step adds the file cap (which PR-Agent has no setting for) and
+      # recomputes the line count so the label below matches the gate. It also honors the
+      # needs-human-review label as a gate, so a human can force review and an oversized PR stays
+      # gated until a human clears the label. Fail closed: if the size or labels cannot be read,
+      # auto-approval is disabled for this run.
+      - name: Check PR size and labels for auto-approval
+        id: pr_size
+        if: ${{ inputs.auto_approve }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          MAX_CHANGED_LINES: ${{ inputs.max_changed_lines }}
+          MAX_CHANGED_FILES: ${{ inputs.max_changed_files }}
+        run: |
+          set -euo pipefail
+          disable() {
+            echo "within_cap=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::$1 auto-approval is disabled for this run."
+            exit 0
+          }
+          # Require numeric size fields; a missing or null field must not read as zero.
+          if ! metrics=$(gh api "repos/$REPO/pulls/$PR_NUMBER" \
+            --jq 'if ((.changed_files|type)=="number" and (.additions|type)=="number" and (.deletions|type)=="number") then [.changed_files, (.additions + .deletions)] | @tsv else empty end' 2>/dev/null); then
+            disable "Could not read the PR size;"
+          fi
+          IFS=$'\t' read -r changed_files changed_lines <<< "$metrics"
+          if ! [[ "$changed_files" =~ ^[0-9]+$ && "$changed_lines" =~ ^[0-9]+$ ]]; then
+            disable "Could not parse the PR size;"
+          fi
+          # A human can force review by adding the label; honor it as a gate.
+          # Paginate: the labels endpoint returns at most 30 per page, so a later page could
+          # otherwise hide needs-human-review and bypass the gate.
+          labels=$(gh api --paginate "repos/$REPO/issues/$PR_NUMBER/labels" --jq '.[].name' 2>/dev/null) \
+            || disable "Could not read the PR labels;"
+          if printf '%s\n' "$labels" | grep -qx 'needs-human-review'; then
+            echo "within_cap=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::PR carries the needs-human-review label; auto-approval stays disabled until a human clears it."
+            exit 0
+          fi
+          if [ "$changed_files" -le "$MAX_CHANGED_FILES" ] && [ "$changed_lines" -le "$MAX_CHANGED_LINES" ]; then
+            echo "within_cap=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "within_cap=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::PR size (files=$changed_files, lines=$changed_lines) exceeds the auto-approval caps (files=$MAX_CHANGED_FILES, lines=$MAX_CHANGED_LINES); auto-approval is disabled for this run."
+          fi
+      # Make the size policy visible and route to human review. Best effort: a label failure must
+      # not stop the review. The label is also a gate: the size step honors it, so a labelled PR
+      # is never auto-approved until a human clears it. It is added only, never removed, so a
+      # human's own needs-human-review label is not cleared by an automated run.
+      - name: Route PRs to human review
+        if: ${{ inputs.auto_approve && steps.pr_size.outputs.within_cap != 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          gh label create needs-human-review --color B60205 \
+            --description 'A human must review before auto-approval' 2>/dev/null || true
+          if ! gh pr edit "$PR_NUMBER" --add-label needs-human-review 2>/dev/null; then
+            echo "::warning::Could not add needs-human-review; grant issues: write on the calling job."
           fi
       # require_ci: false is an explicit policy decision to defer CI to branch protection. It
       # is only safe when branch protection requires the CI checks; otherwise a red CI could be
@@ -218,7 +334,7 @@ jobs:
       - name: Mark CI as deferred to branch protection
         # Fail closed if a caller sets require_ci: false on the default branch (which runs CI):
         # only defer CI for bases that genuinely have no CI, such as a stacked next/* branch.
-        if: ${{ inputs.auto_approve && !inputs.require_ci && github.event.pull_request.base.ref != github.event.repository.default_branch }}
+        if: ${{ inputs.auto_approve && steps.pr_size.outputs.within_cap == 'true' && !inputs.require_ci && github.event.pull_request.base.ref != github.event.repository.default_branch }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -248,6 +364,7 @@ jobs:
         timeout-minutes: 30
         uses: docker://pragent/pr-agent:0.51.0-github_action@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd
         env:
+          CONFIG__ENABLE_AUTO_APPROVAL: ${{ inputs.auto_approve && steps.pr_size.outputs.within_cap == 'true' }}
           CONFIG__MODEL: openai/anthropic/claude-sonnet-5-5
           CONFIG__FALLBACK_MODELS: '["openai/xai/grok-4.7", "openai/moonshot/kimi-k3.1-pro"]'
           CONFIG__REASONING_EFFORT: medium
@@ -265,6 +382,7 @@ jobs:
         timeout-minutes: 15
         uses: docker://pragent/pr-agent:0.51.0-github_action@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd
         env:
+          CONFIG__ENABLE_AUTO_APPROVAL: ${{ inputs.auto_approve && steps.pr_size.outputs.within_cap == 'true' }}
           CONFIG__MODEL: openai/deepseek/deepseek-v4.1-flash-1017
           CONFIG__FALLBACK_MODELS: '["openai/xai/grok-4.7", "openai/moonshot/kimi-k3.1-pro"]'
           CONFIG__REASONING_EFFORT: high
