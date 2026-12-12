@@ -1,8 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended"],
-  "timezone": "Europe/Prague",
-  "schedule": ["before 6am on monday"],
+  "extends": ["github>Gisat/env-github-workflows//renovate-preset.json"],
   "packageRules": [
     {
       "matchManagers": ["github-actions"],
