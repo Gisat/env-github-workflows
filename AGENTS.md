@@ -2,10 +2,10 @@
 
 ## Purpose
 
-This repository is the single source of truth for shared GitHub Actions workflows used by Gisat
-repositories. It is not an application repository. The only workflow that runs here is
-`.github/workflows/pr-agent-self.yml`, which reviews this repository's own pull requests; all other
-workflow execution happens in consuming repositories.
+This repository is the single source of truth for shared GitHub Actions workflows and the shared
+Renovate preset used by Gisat repositories. It is not an application repository. The only workflow
+that runs here is `.github/workflows/pr-agent-self.yml`, which reviews this repository's own pull
+requests; all other workflow execution happens in consuming repositories.
 
 ## Rules
 
@@ -23,12 +23,20 @@ workflow execution happens in consuming repositories.
 - Never add secret values. Reference them as `${{ secrets.NAME }}` and document the name in
   `README.md`.
 - Update `README.md` whenever a workflow's inputs, secrets, permissions, or prerequisites change.
-- Reusable workflows are resolved from the default branch, so `main` must stay deployable.
+- `renovate-preset.json` is the shared Renovate preset, consumed with
+  `extends: ["github>Gisat/env-github-workflows//renovate-preset.json"]`. Keep it generic: no
+  repository-specific package rules, schedules, timezones, automerge, or version caps; those belong
+  in the consuming repository's `renovate.json`. Its rules are a public contract; document changes
+  in `README.md`.
+- Reusable workflows and the Renovate preset are resolved from the default branch, so `main` must
+  stay deployable and `renovate-preset.json` valid.
 
 ## Layout
 
 - `.github/workflows/` — the shared reusable workflows, plus `pr-agent-self.yml` for this
   repository's own pull requests.
+- `renovate-preset.json` — the shared Renovate preset; `renovate.json` is this repository's own
+  Renovate config.
 - `README.md` — caller examples and per-workflow requirements.
 - `docs/onboarding-new-repository.md` — end-to-end setup checklist for a new consuming repository.
 - `docs/research/` — research notes.
