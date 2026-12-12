@@ -23,7 +23,7 @@ A target repository gets small **caller workflows** that invoke the shared workf
 | PR Agent | `.github/workflows/pr-agent.yml` | automated pull-request review and gated auto-approval |
 | Release | `.github/workflows/release.yml` | semantic-release + GHCR image |
 | Issues sync | `.github/workflows/issues-sync.yml` | GitHub issues → Notion |
-| Renovate | `renovate.json` | dependency updates (replaces Dependabot) |
+| Renovate | `renovate.json` (extends the shared preset) | dependency updates (replaces Dependabot) |
 
 ## Agent checklist
 
@@ -373,31 +373,33 @@ string, and `required: true` only verifies that the caller passed it, not that i
 
 ## 5. Renovate (instead of Dependabot)
 
-Renovate is not a workflow and is not inherited from `Gisat/env-github-workflows`. Each repository
-installs the Renovate app (or a self-hosted runner) and commits its own `renovate.json`. Do **not**
-add `.github/dependabot.yml`.
+Renovate is not a workflow. Each repository installs the Renovate app (or a self-hosted runner)
+and commits its own `renovate.json`; the tuned rules come from this repository's
+[`renovate-preset.json`](../renovate-preset.json) preset. Do **not** add `.github/dependabot.yml`.
 
 1. Commit `renovate.json` at the repository root:
 
    ```json
    {
      "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-     "extends": ["config:recommended"]
+     "extends": ["github>Gisat/env-github-workflows//renovate-preset.json"]
    }
    ```
 
-   Optionally group updates to reduce PR noise:
+   The preset groups patch and minor updates into one PR each, leaves major updates to Renovate's
+   defaults so curated groups such as `eslint`, React, or Jest move their peer versions together,
+   and opens PRs directly (no Dependency Dashboard approval).
+   It sets no schedule or timezone and enables no automerge; add those to this file if the
+   repository needs them. Add repository-specific package rules here too, never in the shared
+   preset. For example, a temporary TypeScript cap:
 
    ```json
    {
-     "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-     "extends": ["config:recommended"],
      "packageRules": [
-       { "matchManagers": ["github-actions"], "groupName": "GitHub Actions" },
        {
-         "matchManagers": ["github-actions"],
-         "matchDatasources": ["docker"],
-         "groupName": "Container actions"
+         "description": "Cap TypeScript below 6.1 until typescript-eslint and ts-jest support it.",
+         "matchPackageNames": ["typescript"],
+         "allowedVersions": "<6.1.0"
        }
      ]
    }
@@ -406,6 +408,10 @@ add `.github/dependabot.yml`.
 2. Install the [Mend Renovate app](https://github.com/apps/renovate) on the repository (or run
    Renovate yourself) with permission to open pull requests. A config file alone does nothing.
 3. Merge the config to the default branch; Renovate reads it from there.
+
+The preset is resolved from the default branch of `Gisat/env-github-workflows`, so the target
+repository does not copy the rules. That repository is public, which lets the Renovate app read
+the preset.
 
 Renovate updates:
 
@@ -484,6 +490,10 @@ After the callers and `renovate.json` are committed:
 | Wait for PR Checks | `wait-for-checks.yml` | `pull_request` (called before PR Agent for PRs where CI runs) | `actions: read` | `workflows` (default `pr-checks.yml`), `timeout_seconds` (default `1800`), `start_timeout_seconds` (default `600`), `poll_interval_seconds` (default `15`) | none |
 | Release | `release.yml` | `push` to `main` (+ `workflow_dispatch`) | `contents`, `issues`, `pull-requests`, `packages`, `actions` write | `node-version` | `DEPLOY_KEY` |
 | Issues sync | `issues-sync.yml` | `schedule` (+ `workflow_dispatch`) | none required | none | `NOTION_SYNC_APP_ID`, `NOTION_SYNC_APP_KEY`, `NOTION_TOKEN`, `NOTION_TASK_DS`, `NOTION_PROJECT_DS`, `NOTION_USERS_DS` |
+
+The Renovate preset in `Gisat/env-github-workflows` (`renovate-preset.json`) is also a contract:
+consumers extend it with `github>Gisat/env-github-workflows//renovate-preset.json`, so it must
+stay generic and valid on `main`.
 
 ---
 

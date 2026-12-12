@@ -64,8 +64,9 @@ organization.
 | [PR Checks](#pr-checks) | `pr-checks.yml` | `pull_request` |
 | [Release](#release) | `release.yml` | `push` to `main` (+ `workflow_dispatch`) |
 
-Renovate is not a workflow and cannot be shared here; see
-[Renovate](#renovate) for the per-repository configuration.
+Renovate is not a workflow. Its tuned rules are shared as the
+[`renovate-preset.json`](renovate-preset.json) preset; see [Renovate](#renovate) for the consumer
+configuration.
 
 ---
 
@@ -714,10 +715,50 @@ use squash only when the promotion pull request title fully describes the releas
 ## Renovate
 
 Dependency updates are handled by [Renovate](https://docs.renovatebot.com/) through
-`renovate.json` at the repository root. Renovate is not a workflow and is not inherited from this
-repository: each consuming repository installs the Renovate app (or a self-hosted runner) and
-commits its own `renovate.json`. This repository's config keeps the actions and container images
-used by the shared workflows current. For the full new-repository checklist, see
+`renovate.json` at the repository root. Renovate is not a workflow: each consuming repository
+installs the Renovate app (or a self-hosted runner) and commits its own `renovate.json`. The tuned
+rules are shared from this repository as the [`renovate-preset.json`](renovate-preset.json)
+preset, so a consuming repository extends it instead of copying them:
+
+```json
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["github>Gisat/env-github-workflows//renovate-preset.json"]
+}
+```
+
+The preset builds on `config:recommended` and:
+
+- groups all patch updates into one PR and all minor updates into another;
+- leaves major updates to Renovate's defaults, so curated groups such as `eslint`, React, or Jest
+  move their peer versions together while unrelated majors each get their own PR;
+- leaves Dependency Dashboard approval off, so Renovate opens branches and PRs directly.
+
+It deliberately sets no schedule or timezone and enables no automerge; add those per repository.
+It also contains no repository-specific version caps. A package that must stay below a version
+gets its own rule in the consuming repository, for example:
+
+```json
+{
+  "packageRules": [
+    {
+      "description": "Cap TypeScript below 6.1: typescript-eslint requires <6.1.0 and ts-jest requires <7.",
+      "matchPackageNames": ["typescript"],
+      "allowedVersions": "<6.1.0"
+    }
+  ]
+}
+```
+
+The preset is resolved from this repository's default branch, so `main` must stay valid. A
+repository that needs a frozen preset can pin a release tag with
+`github>Gisat/env-github-workflows//renovate-preset.json#<version>`; Renovate updates a pinned
+preset only when the ref is a version tag. This repository does not publish tags yet, so the
+unpinned reference follows `main`.
+
+This repository's own [`renovate.json`](renovate.json) extends the preset and adds grouping for the
+GitHub Actions and container actions used by the shared workflows. For the full new-repository
+checklist, see
 [`docs/onboarding-new-repository.md`](docs/onboarding-new-repository.md).
 
 Renovate updates:
@@ -728,15 +769,6 @@ Renovate updates:
   `uses: docker://pragent/pr-agent:0.51.0-github_action@sha256:...`, updating the tag and digest
   together (Dependabot cannot update `docker://` references);
 - `FROM` images in Dockerfiles and service images in Compose files through its `docker` manager.
-
-Minimal config for a consuming repository:
-
-```json
-{
-  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended"]
-}
-```
 
 Notes:
 
@@ -754,6 +786,8 @@ Notes:
   to keep in sync.
 - Treat the `on: workflow_call` interface (inputs and secrets) as a contract. Adding optional
   inputs is safe; renaming or removing them breaks callers.
+- Treat `renovate-preset.json` as a contract too. Keep it generic; repository-specific package
+  rules, schedules, timezones, automerge, and version caps belong in the consuming repository.
 - Never add real secret values to a workflow file. Reference them as `${{ secrets.NAME }}` and
   document the name in the tables above.
 - Keep these workflows `workflow_call`-only. Do not add `push`, `pull_request`, `schedule`, or

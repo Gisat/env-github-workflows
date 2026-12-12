@@ -1,0 +1,20 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Gisat shared Renovate preset: group patch and minor updates into one PR each; leave major updates to Renovate's defaults so curated peer groups stay together.",
+  "extends": ["config:recommended"],
+  "dependencyDashboardApproval": false,
+  "packageRules": [
+    {
+      "description": "Group all patch updates (fixes) into a single PR.",
+      "matchUpdateTypes": ["patch"],
+      "groupName": "patch updates",
+      "groupSlug": "patch"
+    },
+    {
+      "description": "Group all minor updates into a single PR.",
+      "matchUpdateTypes": ["minor"],
+      "groupName": "minor updates",
+      "groupSlug": "minor"
+    }
+  ]
+}
