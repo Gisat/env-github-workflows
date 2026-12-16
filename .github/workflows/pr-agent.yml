@@ -113,11 +113,18 @@ jobs:
       CONFIG__MAX_MODEL_TOKENS: "500000"
       CONFIG__CUSTOM_MODEL_MAX_TOKENS: "500000"
       CONFIG__MAX_OUTPUT_TOKENS: "131072"
-      CONFIG__AI_TIMEOUT: "1800"
+      # Per-call LLM timeout. The default step allows 30 minutes, so a timed-out call leaves
+      # time for the fallback models instead of consuming the whole step. Timeouts move on to
+      # fallback_models and 5xx responses retry the same model once before falling back.
+      CONFIG__AI_TIMEOUT: "900"
+      CONFIG__NUM_RETRIES: "1"
+      CONFIG__RETRY_SAME_MODEL_ON_TIMEOUT: "false"
       CONFIG__PERSISTENT_INLINE_COMMENTS: "true"
       # Send more of the surrounding code with each hunk, and let PR-Agent expand to the
       # enclosing function, so a guard removed from one hunk can be checked against the
-      # code above and below it.
+      # code above and below it. PR-Agent 0.51.0 caps patch_extra_lines_* at 10
+      # (MAX_EXTRA_LINES); keep the wider values so a future PR-Agent that honors them
+      # gets the extra context.
       CONFIG__ALLOW_DYNAMIC_CONTEXT: "true"
       CONFIG__PATCH_EXTRA_LINES_BEFORE: "40"
       CONFIG__PATCH_EXTRA_LINES_AFTER: "20"
@@ -395,5 +402,6 @@ jobs:
           CONFIG__MODEL: openai/anthropic/claude-sonnet-5-5
           CONFIG__FALLBACK_MODELS: '["openai/xai/grok-4.7", "openai/moonshot/kimi-k3.1-pro"]'
           CONFIG__REASONING_EFFORT: medium
-          CONFIG__AI_TIMEOUT: "900"
+          # Leave headroom inside the 15-minute backup step for its fallback models.
+          CONFIG__AI_TIMEOUT: "600"
           CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: '["anthropic/claude-sonnet-5-5", "xai/grok-4.7", "moonshot/kimi-k3.1-pro"]'
