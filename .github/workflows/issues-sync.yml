@@ -28,7 +28,7 @@ jobs:
           private-key: ${{ secrets.NOTION_SYNC_APP_KEY }}
 
       - name: Notion Sync Action
-        uses: Gisat/ptr-github-issues-for-notion@wip
+        uses: Gisat/ptr-github-issues-for-notion@f45c138f2aaa107834fa4e3add9255b5303781b1 # wip
         with:
           github-token: ${{ steps.get_token.outputs.token }}
           notion-token: ${{ secrets.NOTION_TOKEN }}
