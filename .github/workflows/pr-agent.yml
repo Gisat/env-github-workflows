@@ -122,7 +122,9 @@ jobs:
       CONFIG__PERSISTENT_INLINE_COMMENTS: "true"
       # Send more of the surrounding code with each hunk, and let PR-Agent expand to the
       # enclosing function, so a guard removed from one hunk can be checked against the
-      # code above and below it.
+      # code above and below it. PR-Agent 0.51.0 caps patch_extra_lines_* at 10
+      # (MAX_EXTRA_LINES); keep the wider values so a future PR-Agent that honors them
+      # gets the extra context.
       CONFIG__ALLOW_DYNAMIC_CONTEXT: "true"
       CONFIG__PATCH_EXTRA_LINES_BEFORE: "40"
       CONFIG__PATCH_EXTRA_LINES_AFTER: "20"
