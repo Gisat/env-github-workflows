@@ -364,7 +364,7 @@ jobs:
       # so pinning the action ref alone would not pin the code that actually runs. Renovate
       # updates the tag and digest together; to pin manually:
       #   docker buildx imagetools inspect pragent/pr-agent:<version>-github_action --format '{{.Manifest.Digest}}'
-      # Default: best cost/quality. Requesty IDs are deepseek/deepseek-v4.1-flash-1017,
+      # Default: best cost/quality. Requesty IDs are deepinfra/deepseek-v4.1-flash-1214,
       # anthropic/claude-sonnet-5-5 and moonshot/kimi-k3.1-pro; the openai/ prefix is
       # litellm's transport prefix for the OpenAI-compatible Requesty endpoint.
       - name: "PR Agent (default: DeepSeek V4.1 Flash)"
@@ -374,15 +374,15 @@ jobs:
         uses: docker://pragent/pr-agent:0.51.0-github_action@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd
         env:
           CONFIG__ENABLE_AUTO_APPROVAL: ${{ inputs.auto_approve && steps.pr_size.outputs.within_cap == 'true' }}
-          CONFIG__MODEL: openai/deepseek/deepseek-v4.1-flash-1017
+          CONFIG__MODEL: openai/deepinfra/deepseek-v4.1-flash-1214
           CONFIG__FALLBACK_MODELS: '["openai/anthropic/claude-sonnet-5-5", "openai/moonshot/kimi-k3.1-pro"]'
-          CONFIG__REASONING_EFFORT: high
+          CONFIG__REASONING_EFFORT: max
           # Do not enable Claude adaptive thinking: it sends Anthropic's native
           # thinking/output_config payload, which litellm's openai/ transport rejects with
           # UnsupportedParamsError against Requesty's OpenAI-compatible endpoint. Requesty
           # converts reasoning_effort into a Claude thinking budget instead, so opt Claude
           # into the generic reasoning_effort path explicitly (it is excluded by default).
-          CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: '["deepseek/deepseek-v4.1-flash-1017", "anthropic/claude-sonnet-5-5", "moonshot/kimi-k3.1-pro"]'
+          CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: '["deepinfra/deepseek-v4.1-flash-1214", "anthropic/claude-sonnet-5-5", "moonshot/kimi-k3.1-pro"]'
 
       # Backup: best review quality, only if the default step fails. Requesty IDs are
       # anthropic/claude-sonnet-5-5, xai/grok-4.7 and moonshot/kimi-k3.1-pro.
