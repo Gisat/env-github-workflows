@@ -386,9 +386,11 @@ and commits its own `renovate.json`; the tuned rules come from this repository's
    }
    ```
 
-   The preset groups patch and minor updates into one PR each, leaves major updates to Renovate's
-   defaults so curated groups such as `eslint`, React, or Jest move their peer versions together,
-   and opens PRs directly (no Dependency Dashboard approval).
+   The preset enables `pinDigests` globally, pinning digest-capable dependencies (Docker images
+   and GitHub Actions) to tag plus digest so they update together. It groups patch and minor
+   updates into one PR each, leaves major updates to Renovate's defaults so curated groups such as
+   `eslint`, React, or Jest move their peer versions together, and opens PRs directly (no
+   Dependency Dashboard approval).
    It sets no schedule or timezone and enables no automerge; add those to this file if the
    repository needs them. Add repository-specific package rules here too, never in the shared
    preset. For example, a temporary TypeScript cap:

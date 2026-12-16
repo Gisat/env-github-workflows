@@ -1,7 +1,8 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Gisat shared Renovate preset: group patch and minor updates into one PR each; leave major updates to Renovate's defaults so curated peer groups stay together.",
+  "description": "Gisat shared Renovate preset: pin digest-capable dependencies (Docker images and GitHub Actions) by tag and digest, group patch and minor updates into one PR each, and leave major updates to Renovate's defaults so curated peer groups stay together.",
   "extends": ["config:recommended"],
+  "pinDigests": true,
   "dependencyDashboardApproval": false,
   "packageRules": [
     {
