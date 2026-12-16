@@ -729,12 +729,34 @@ preset, so a consuming repository extends it instead of copying them:
 
 The preset builds on `config:recommended` and:
 
+- enables `pinDigests` globally, so digest-capable dependencies are pinned by tag plus digest
+  and updated together. This covers Docker images (Dockerfiles, Compose files, Kubernetes
+  images, and `docker://` container actions) and GitHub Actions (repository actions and reusable
+  workflow calls, pinned to a commit SHA with a same-line version comment). Managers that default
+  `pinDigests` to `false`, such as `helm-values`, need an explicit rule to enable pinning;
 - groups all patch updates into one PR and all minor updates into another;
 - leaves major updates to Renovate's defaults, so curated groups such as `eslint`, React, or Jest
   move their peer versions together while unrelated majors each get their own PR;
 - leaves Dependency Dashboard approval off, so Renovate opens branches and PRs directly.
 
-It deliberately sets no schedule or timezone and enables no automerge; add those per repository.
+Because `pinDigests` applies to GitHub Actions too, reusable workflow calls such as
+`uses: Gisat/env-github-workflows/.github/workflows/pr-checks.yml@main` are pinned to a commit SHA
+by default. A repository that wants those calls to stay on a branch can override the pinning for
+them in its own `renovate.json`:
+
+```json
+{
+  "packageRules": [
+    {
+      "matchDepTypes": ["workflow"],
+      "pinDigests": false
+    }
+  ]
+}
+```
+
+The preset deliberately sets no schedule or timezone and enables no automerge; add those per
+repository.
 It also contains no repository-specific version caps. A package that must stay below a version
 gets its own rule in the consuming repository, for example:
 
