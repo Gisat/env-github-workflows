@@ -224,10 +224,9 @@ event-triggered workflow in this repository.
 - PRs from forks are skipped (`github.event.pull_request.head.repo.full_name == github.repository`).
 - PRs opened by bots are skipped (`github.event.pull_request.user.type != 'Bot'`). A bot push to a
   human-authored PR is still reviewed.
-- The default review step uses DeepSeek V4.1 Flash 1017 at high effort. If that step fails, a
-  backup step retries with Claude Sonnet 5.5 at medium effort. The default step falls back to
-  Claude Sonnet 5.5 and Kimi K3.1 Pro in-run; the backup step falls back to Grok 4.7 and Kimi
-  K3.1 Pro.
+- The review step uses Requesty's `deepseek-v4.1-flash-1214` managed policy (bare model ID, so
+  Requesty picks the provider and fails over) at high effort, falling back in-run to
+  `deepseek-v4.1-flash-1017`.
 - Pushes trigger a full `/review`, not an incremental `/review -i`. Incremental reviews only see
   the delta since the previous run and produced false positives that claimed surviving code had
   been removed.
