@@ -778,8 +778,9 @@ repository that needs a frozen preset can pin a release tag with
 preset only when the ref is a version tag. This repository does not publish tags yet, so the
 unpinned reference follows `main`.
 
-This repository's own [`renovate.json`](renovate.json) extends the preset and adds grouping for the
-GitHub Actions and container actions used by the shared workflows. For the full new-repository
+This repository's own [`renovate.json`](renovate.json) extends the preset, adds grouping for the
+GitHub Actions and container actions used by the shared workflows, and limits PR creation to
+Mondays and Thursdays 00:00–06:00 `Europe/Prague` (one PR per hour). For the full new-repository
 checklist, see
 [`docs/onboarding-new-repository.md`](docs/onboarding-new-repository.md).
 
