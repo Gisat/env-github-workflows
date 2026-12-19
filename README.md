@@ -224,10 +224,15 @@ event-triggered workflow in this repository.
 - PRs from forks are skipped (`github.event.pull_request.head.repo.full_name == github.repository`).
 - PRs opened by bots are skipped (`github.event.pull_request.user.type != 'Bot'`). A bot push to a
   human-authored PR is still reviewed.
-- The review step uses Requesty's DeepInfra-hosted `deepseek-v4.1-flash-1214` endpoint at maximum
-  effort, falling back in-run to the DeepInfra `deepseek-v4.1-flash-1017` endpoint. Calls are
-  capped at 128K output tokens so reasoning has headroom for the final answer, and a failed
-  review command fails the job instead of reporting a green run.
+- The review step uses Requesty's DeepInfra-hosted `deepseek-v4.1-flash-1214` endpoint at
+  maximum effort, falling back in-run to DeepInfra's `deepseek-v4.1-flash-1017` endpoint.
+  Both are pinned endpoints (no managed-policy route). Calls use the full 1M-token context and
+  a 384K output cap, the common maximum of the two models (DeepInfra 1214 advertises 1M output;
+  1017's DeepSeek spec is 384K), so reasoning is not cut off by a token cap. Measured output
+  speed is roughly 55 tok/s on DeepInfra 1214 and 129 tok/s on DeepInfra 1017; each model
+  attempt gets up to 20 minutes, which remains the practical per-attempt limit (~66K output
+  tokens) on the slower 1214 endpoint. A failed review command fails the job instead of
+  reporting a green run.
 - Pushes trigger a full `/review`, not an incremental `/review -i`. Incremental reviews only see
   the delta since the previous run and produced false positives that claimed surviving code had
   been removed.
