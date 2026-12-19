@@ -3,7 +3,8 @@ name: PR Checks
 # Generic Node.js checks. Each phase runs a repository-owned script when present, otherwise a
 # default npm command. Repositories whose tests need external services, native libraries, or
 # other repository-specific dependencies provide .github/ci/<phase>.sh (for example test.sh) so
-# the shared workflow stays dependency-agnostic.
+# the shared workflow stays dependency-agnostic. Phase execution and fallbacks are implemented
+# once in .github/actions/ci-phase and shared with the Release workflow.
 
 on:
   workflow_call:
@@ -66,22 +67,14 @@ jobs:
           cache: ${{ hashFiles('package-lock.json', 'npm-shrinkwrap.json') != '' && 'npm' || '' }}
 
       - name: Install dependencies
-        run: |
-          set -euo pipefail
-          if [ -f .github/ci/install.sh ]; then
-            bash .github/ci/install.sh
-          else
-            npm ci
-          fi
+        uses: $/.github/actions/ci-phase
+        with:
+          phase: install
 
       - name: Lint
-        run: |
-          set -euo pipefail
-          if [ -f .github/ci/lint.sh ]; then
-            bash .github/ci/lint.sh
-          else
-            npm run lint
-          fi
+        uses: $/.github/actions/ci-phase
+        with:
+          phase: lint
 
   format-check:
     if: ${{ inputs.run-format-check }}
@@ -98,22 +91,14 @@ jobs:
           cache: ${{ hashFiles('package-lock.json', 'npm-shrinkwrap.json') != '' && 'npm' || '' }}
 
       - name: Install dependencies
-        run: |
-          set -euo pipefail
-          if [ -f .github/ci/install.sh ]; then
-            bash .github/ci/install.sh
-          else
-            npm ci
-          fi
+        uses: $/.github/actions/ci-phase
+        with:
+          phase: install
 
       - name: Format check
-        run: |
-          set -euo pipefail
-          if [ -f .github/ci/format-check.sh ]; then
-            bash .github/ci/format-check.sh
-          else
-            npm run format:check
-          fi
+        uses: $/.github/actions/ci-phase
+        with:
+          phase: format-check
 
   build:
     if: ${{ inputs.run-build }}
@@ -130,22 +115,14 @@ jobs:
           cache: ${{ hashFiles('package-lock.json', 'npm-shrinkwrap.json') != '' && 'npm' || '' }}
 
       - name: Install dependencies
-        run: |
-          set -euo pipefail
-          if [ -f .github/ci/install.sh ]; then
-            bash .github/ci/install.sh
-          else
-            npm ci
-          fi
+        uses: $/.github/actions/ci-phase
+        with:
+          phase: install
 
       - name: Build
-        run: |
-          set -euo pipefail
-          if [ -f .github/ci/build.sh ]; then
-            bash .github/ci/build.sh
-          else
-            npm run build
-          fi
+        uses: $/.github/actions/ci-phase
+        with:
+          phase: build
 
   test:
     if: ${{ inputs.run-test }}
@@ -162,22 +139,14 @@ jobs:
           cache: ${{ hashFiles('package-lock.json', 'npm-shrinkwrap.json') != '' && 'npm' || '' }}
 
       - name: Install dependencies
-        run: |
-          set -euo pipefail
-          if [ -f .github/ci/install.sh ]; then
-            bash .github/ci/install.sh
-          else
-            npm ci
-          fi
+        uses: $/.github/actions/ci-phase
+        with:
+          phase: install
 
       - name: Test
-        run: |
-          set -euo pipefail
-          if [ -f .github/ci/test.sh ]; then
-            bash .github/ci/test.sh
-          else
-            npm test
-          fi
+        uses: $/.github/actions/ci-phase
+        with:
+          phase: test
 
   docker-build:
     if: ${{ inputs.run-docker-build }}
