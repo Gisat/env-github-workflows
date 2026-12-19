@@ -224,9 +224,10 @@ event-triggered workflow in this repository.
 - PRs from forks are skipped (`github.event.pull_request.head.repo.full_name == github.repository`).
 - PRs opened by bots are skipped (`github.event.pull_request.user.type != 'Bot'`). A bot push to a
   human-authored PR is still reviewed.
-- The review step uses Requesty's `deepseek-v4.1-flash-1214` managed policy (bare model ID, so
-  Requesty picks the provider and fails over) at high effort, falling back in-run to
-  `deepseek-v4.1-flash-1017`.
+- The review step uses Requesty's DeepInfra-hosted `deepseek-v4.1-flash-1214` endpoint at maximum
+  effort, falling back in-run to the DeepInfra `deepseek-v4.1-flash-1017` endpoint. Calls are
+  capped at 128K output tokens so reasoning has headroom for the final answer, and a failed
+  review command fails the job instead of reporting a green run.
 - Pushes trigger a full `/review`, not an incremental `/review -i`. Incremental reviews only see
   the delta since the previous run and produced false positives that claimed surviving code had
   been removed.
