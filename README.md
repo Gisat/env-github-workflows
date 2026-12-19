@@ -516,10 +516,10 @@ present, otherwise it falls back to the default npm command:
 
 Scripts run from the repository root with `bash`, must be non-interactive, and must exit non-zero
 on failure. Keep external services, native libraries, containers, and test environment inside
-these scripts (and consumer-owned files they call), not in the shared workflow. The `install` and
-`build` scripts are also honored by the Release workflow. `actions/setup-node`'s npm cache is
-enabled only when `package-lock.json` or `npm-shrinkwrap.json` is present, so repositories without
-an npm lockfile can supply `.github/ci/install.sh` without failing at Setup Node.js.
+these scripts (and consumer-owned files they call), not in the shared workflow.
+`actions/setup-node`'s npm cache is enabled only when `package-lock.json` or
+`npm-shrinkwrap.json` is present, so repositories without an npm lockfile can supply
+`.github/ci/install.sh` without failing at Setup Node.js.
 
 **Caller example (Next.js, fallback scripts)**
 
@@ -661,8 +661,7 @@ suite. `--network host` lets the test container reach PostGIS on `localhost:5432
 - PR Checks is intentionally limited to the default branch for stacked pull requests. Stack layers
   targeting `next/*` have no CI run; set `require_ci: false` in the PR Agent caller for those
   layers. See [Deferring CI to branch protection](#deferring-ci-to-branch-protection).
-- The `docker-build` job builds a single-platform image for a smoke build; use the Release
-  workflow's `platforms` input for multi-arch publishing.
+- The `docker-build` job builds a single-platform image for a smoke build.
 - All jobs, including the script-driven test job, are part of the same `pr-checks.yml` run, so
   `wait-for-checks.yml` waits for them before PR Agent reviews.
 
