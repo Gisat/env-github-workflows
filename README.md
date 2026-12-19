@@ -756,7 +756,9 @@ The caller must grant `contents`, `issues`, `pull-requests`, `packages`, and `ac
 - When the caller runs on `push` to `main`, semantic-release creates the release and then
   builds/pushes `ghcr.io/<owner>/<repo>` with semver and `latest` tags.
 - When the caller runs on `workflow_dispatch`, no release is created. The workflow reuses the
-  latest `v*` tag and only (re)builds the image if that tag does not already exist in GHCR.
+  latest `v*` tag and only (re)builds the image if that tag does not already exist in GHCR with
+  all requested `platforms`. If the existing tag is missing a requested platform (for example
+  after adding `linux/arm64`), the workflow rebuilds and pushes the multi-arch manifest.
 - Images are pushed to `ghcr.io/${{ github.repository }}`; the package must allow the
   repository's `GITHUB_TOKEN` to write to it.
 - The default `platforms` is `linux/amd64`, matching the previous single-platform build. Set
