@@ -49,22 +49,14 @@ jobs:
           cache: ${{ hashFiles('package-lock.json', 'npm-shrinkwrap.json') != '' && 'npm' || '' }}
 
       - name: Install dependencies
-        run: |
-          set -euo pipefail
-          if [ -f .github/ci/install.sh ]; then
-            bash .github/ci/install.sh
-          else
-            npm ci
-          fi
+        uses: $/.github/actions/ci-phase
+        with:
+          phase: install
 
       - name: Build
-        run: |
-          set -euo pipefail
-          if [ -f .github/ci/build.sh ]; then
-            bash .github/ci/build.sh
-          else
-            npm run build
-          fi
+        uses: $/.github/actions/ci-phase
+        with:
+          phase: build
 
       - name: Release
         id: release
