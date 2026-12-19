@@ -391,9 +391,9 @@ jobs:
           CONFIG__MODEL: openai/deepinfra/deepseek-v4.1-flash-1214
           CONFIG__FALLBACK_MODELS: '["openai/deepinfra/deepseek-v4.1-flash-1017"]'
           # DeepSeek V4.1 Flash supports none/low/medium/high/xhigh/max in Requesty;
-          # use max. The 384K output cap leaves room for reasoning plus the final
+          # use high. The 384K output cap leaves room for reasoning plus the final
           # answer, subject to the per-attempt timeout above.
-          CONFIG__REASONING_EFFORT: max
+          CONFIG__REASONING_EFFORT: high
           # Opt both DeepSeek models into the generic reasoning_effort path so
           # config.reasoning_effort reaches Requesty for both DeepInfra model IDs.
           CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: '["deepinfra/deepseek-v4.1-flash-1214", "deepinfra/deepseek-v4.1-flash-1017"]'
