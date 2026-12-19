@@ -102,7 +102,8 @@ jobs:
 
 For `be-gisdata`-style backend services, keep the same caller and provide the test environment
 through repository-owned phase scripts. The shared workflow runs `.github/ci/<phase>.sh` when
-present and otherwise falls back to npm:
+present and otherwise falls back to npm. Both PR Checks and Release execute phases through the
+shared `.github/actions/ci-phase` composite action, so the contract below is identical in both:
 
 | Phase | Repository script | Fallback |
 |---|---|---|
@@ -379,6 +380,8 @@ string, and `required: true` only verifies that the caller passed it, not that i
   The `runner` stage is production-only and cannot run tests.
 - Phase scripts run from the repository root with `bash`, need no executable bit, must be
   non-interactive, and must exit non-zero on failure and clean up services they start.
+- PR Checks executes phases through the shared `.github/actions/ci-phase` composite action, using
+  the same phase contract as Release.
 - The shared PR Checks workflow has no service or native-dependency inputs; it stays generic
   across Next.js applications and Node.js backends.
 
@@ -431,7 +434,8 @@ string, and `required: true` only verifies that the caller passed it, not that i
 
 - `package.json` with a `build` script that runs without runtime secrets or services, or
   `.github/ci/build.sh` to override the build phase; `.github/ci/install.sh` overrides `npm ci`
-  the same way as in PR Checks.
+  the same way as in PR Checks. Both phases run through the shared `.github/actions/ci-phase`
+  composite action, so the phase contract is identical to PR Checks.
 - `"private": true` in `package.json` if the package must not be published to npm.
 - A `Dockerfile` at the repository root for the image build.
 - Conventional commit messages (`feat:`, `fix:`, …) on `main`.
