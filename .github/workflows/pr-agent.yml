@@ -106,13 +106,15 @@ jobs:
       # Models that must not receive a custom temperature. Both models in the chain are
       # DeepSeek V4.1 Flash, whose thinking mode ignores temperature, so the list is empty.
       CONFIG__NO_TEMPERATURE_MODELS: '[]'
-      # Per-call context. Both models in the chain (DeepSeek V4.1 Flash 1214 and 1017)
-      # support 1M.
+      # Per-call context. Both DeepInfra-hosted DeepSeek V4.1 Flash models support 1M;
+      # 500K leaves headroom for the output cap below.
       CONFIG__MAX_MODEL_TOKENS: "500000"
       CONFIG__CUSTOM_MODEL_MAX_TOKENS: "500000"
-      # Requesty's deepseek-v4.1-flash-1214 managed policy caps output at 64K tokens;
-      # this also matches DeepSeek's default thinking-mode cap at high effort.
-      CONFIG__MAX_OUTPUT_TOKENS: "64000"
+      # DeepInfra's 1214 endpoint advertises 1M max output and 1017's DeepSeek spec is
+      # 384K. Cap each call at 128K so reasoning has room for a final answer (the 64K
+      # managed-policy cap was fully consumed by reasoning) while staying inside the
+      # 10-minute per-attempt timeout.
+      CONFIG__MAX_OUTPUT_TOKENS: "131072"
       # Per-call LLM timeout. Each attempt gets up to 10 minutes and the step has no
       # total timeout, so a timed-out primary leaves the full budget for the fallback.
       # Timeouts move on to fallback_models and 5xx responses retry the same model once
@@ -372,19 +374,19 @@ jobs:
       # so pinning the action ref alone would not pin the code that actually runs. Renovate
       # updates the tag and digest together; to pin manually:
       #   docker buildx imagetools inspect pragent/pr-agent:<version>-github_action --format '{{.Manifest.Digest}}'
-      # Review model: best cost/quality. Both IDs are Requesty managed policies (bare
-      # model names), so Requesty picks the provider and fails over automatically. The
-      # openai/ prefix is litellm's transport prefix for the OpenAI-compatible Requesty
+      # Review model: best cost/quality. Pin Requesty's DeepInfra-hosted endpoints so
+      # the output cap is not limited by the 64K managed-policy route. The openai/
+      # prefix is litellm's transport prefix for the OpenAI-compatible Requesty
       # endpoint.
       - name: "PR Agent (DeepSeek V4.1 Flash)"
         uses: docker://pragent/pr-agent:0.51.0-github_action@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd
         env:
           CONFIG__ENABLE_AUTO_APPROVAL: ${{ inputs.auto_approve && steps.pr_size.outputs.within_cap == 'true' }}
-          CONFIG__MODEL: openai/deepseek-v4.1-flash-1214
-          CONFIG__FALLBACK_MODELS: '["openai/deepseek-v4.1-flash-1017"]'
-          # DeepSeek V4.1 Flash supports low/high/max (high is its default). Max made
-          # reviews slow enough to hit the per-call timeout and fall back.
-          CONFIG__REASONING_EFFORT: high
+          CONFIG__MODEL: openai/deepinfra/deepseek-v4.1-flash-1214
+          CONFIG__FALLBACK_MODELS: '["openai/deepinfra/deepseek-v4.1-flash-1017"]'
+          # DeepSeek V4.1 Flash supports none/low/medium/high/xhigh/max in Requesty;
+          # use max. The 128K output cap leaves room for reasoning plus the final answer.
+          CONFIG__REASONING_EFFORT: max
           # Opt both DeepSeek models into the generic reasoning_effort path so
-          # config.reasoning_effort reaches Requesty for the managed policy IDs.
-          CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: '["deepseek-v4.1-flash-1214", "deepseek-v4.1-flash-1017"]'
+          # config.reasoning_effort reaches Requesty for the DeepInfra model IDs.
+          CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: '["deepinfra/deepseek-v4.1-flash-1214", "deepinfra/deepseek-v4.1-flash-1017"]'
