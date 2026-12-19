@@ -233,8 +233,9 @@ jobs:
       # delta since the previous run, which produced false positives that claimed a
       # surviving guard had been removed.
       GITHUB_ACTION_CONFIG__PUSH_COMMANDS: '["/review"]'
-      # Renamed from fail_on_tool_errors in v0.51.0; false keeps command failures from failing the job.
-      GITHUB_ACTION_CONFIG__FAIL_ON_COMMAND_ERRORS: "false"
+      # Renamed from fail_on_tool_errors in v0.51.0. Fail the job when a command
+      # (including /review) fails instead of reporting a green run with no review.
+      GITHUB_ACTION_CONFIG__FAIL_ON_COMMAND_ERRORS: "true"
     steps:
       # A zero or fractional cap would reach PR-Agent as num_max_findings: 0 asks the
       # model for no findings, and a non-integer is not a valid cap. Fail before the
