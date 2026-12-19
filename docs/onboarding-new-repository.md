@@ -528,7 +528,11 @@ Renovate updates:
 - digest-pinned container actions such as
   `uses: docker://image:tag@sha256:...`, updating tag and digest together (Dependabot cannot update
   `docker://` references);
-- `FROM` images in Dockerfiles and service images in Compose files.
+- `FROM` images in Dockerfiles and service images in Compose files;
+- version-pinned Debian/APK packages in `Dockerfile` (`apt-get install pkg=version` or
+  `apk add pkg=version`), provided the repository's `renovate.json` configures the matching
+  `registryUrls` for the base image's suite. Unpinned packages and micromamba/conda `create-args`
+  are not updated automatically.
 
 Pin `uses:` container references as **tag plus digest**, not a bare digest, so Renovate can follow
 the release line and update both parts together.

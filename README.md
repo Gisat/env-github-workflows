@@ -916,7 +916,11 @@ Renovate updates:
 - digest-pinned container actions such as
   `uses: docker://pragent/pr-agent:0.51.0-github_action@sha256:...`, updating the tag and digest
   together (Dependabot cannot update `docker://` references);
-- `FROM` images in Dockerfiles and service images in Compose files through its `docker` manager.
+- `FROM` images in Dockerfiles and service images in Compose files through its `docker` manager;
+- version-pinned Debian/APK packages in `Dockerfile` (`apt-get install pkg=version` or
+  `apk add pkg=version`) through the `deb`/`apk` datasources, when the consuming repository's
+  `renovate.json` supplies the matching `registryUrls`; unpinned packages and micromamba/conda
+  `create-args` are not updated automatically.
 
 Notes:
 
