@@ -88,7 +88,7 @@ Requesty):
       "apiKey": "$REQUESTY_API_KEY",
       "models": [
         {
-          "id": "deepinfra/deepseek-v4.1-flash-1214",
+          "id": "fireworks/deepseek-v4.1-flash-1214",
           "name": "DeepSeek V4.1 Flash 1214",
           "reasoning": true,
           "contextWindow": 500000,
@@ -112,9 +112,9 @@ Requesty):
 ```
 
 Open questions to verify before relying on this: whether Requesty accepts the
-`deepinfra/...` IDs through OpenAI chat-completions streaming with tool calls, whether
-`reasoning_effort: "max"` passes through as expected, and whether the 500K/128K limits
-match Pi's accounting.
+`fireworks/...` and `deepinfra/...` IDs through OpenAI chat-completions streaming with
+tool calls, whether `reasoning_effort: "max"` passes through as expected, and whether the
+500K/128K limits match Pi's accounting.
 
 Pi has built-in retry settings (`retry.enabled`, `retry.maxRetries`,
 `retry.provider.timeoutMs`, `httpIdleTimeoutMs`). It does not expose a simple
