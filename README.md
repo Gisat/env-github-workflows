@@ -225,7 +225,7 @@ event-triggered workflow in this repository.
 - PRs opened by bots are skipped (`github.event.pull_request.user.type != 'Bot'`). A bot push to a
   human-authored PR is still reviewed.
 - The review step uses Requesty's DeepInfra-hosted `deepseek-v4.1-flash-1214` endpoint at
-  maximum effort, falling back in-run to DeepInfra's `deepseek-v4.1-flash-1017` endpoint.
+  high effort, falling back in-run to DeepInfra's `deepseek-v4.1-flash-1017` endpoint.
   Both are pinned endpoints (no managed-policy route). Calls use the full 1M-token context and
   a 384K output cap, the common maximum of the two models (DeepInfra 1214 advertises 1M output;
   1017's DeepSeek spec is 384K), so reasoning is not cut off by a token cap. Measured output
