@@ -228,8 +228,8 @@ event-triggered workflow in this repository.
   maximum effort, falling back in-run to the DeepInfra-hosted `deepseek-v4.1-flash-1017` endpoint.
   Fireworks 1214 was chosen for its measured output speed (161 tok/s vs 56 tok/s on DeepInfra 1214)
   while keeping 1214 review quality. Calls are capped at 128K output tokens so reasoning has
-  headroom for the final answer, and a failed review command fails the job instead of reporting a
-  green run.
+  headroom for the final answer, and each model attempt gets up to 20 minutes; a failed review
+  command fails the job instead of reporting a green run.
 - Pushes trigger a full `/review`, not an incremental `/review -i`. Incremental reviews only see
   the delta since the previous run and produced false positives that claimed surviving code had
   been removed.

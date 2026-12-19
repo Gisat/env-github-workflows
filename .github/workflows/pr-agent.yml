@@ -116,13 +116,13 @@ jobs:
       # Fireworks' 1214 endpoint caps output at 131K and 1017's DeepSeek spec is 384K.
       # Cap each call at 128K so reasoning has room for a final answer (the 64K
       # managed-policy cap was fully consumed by reasoning) while staying inside the
-      # 10-minute per-attempt timeout.
+      # 20-minute per-attempt timeout.
       CONFIG__MAX_OUTPUT_TOKENS: "131072"
-      # Per-call LLM timeout. Each attempt gets up to 10 minutes and the step has no
+      # Per-call LLM timeout. Each attempt gets up to 20 minutes and the step has no
       # total timeout, so a timed-out primary leaves the full budget for the fallback.
       # Timeouts move on to fallback_models and 5xx responses retry the same model once
       # before falling back.
-      CONFIG__AI_TIMEOUT: "600"
+      CONFIG__AI_TIMEOUT: "1200"
       CONFIG__NUM_RETRIES: "1"
       CONFIG__RETRY_SAME_MODEL_ON_TIMEOUT: "false"
       CONFIG__PERSISTENT_INLINE_COMMENTS: "true"
@@ -390,7 +390,8 @@ jobs:
           CONFIG__MODEL: openai/fireworks/deepseek-v4.1-flash-1214
           CONFIG__FALLBACK_MODELS: '["openai/deepinfra/deepseek-v4.1-flash-1017"]'
           # DeepSeek V4.1 Flash supports none/low/medium/high/xhigh/max in Requesty;
-          # use max. The 128K output cap leaves room for reasoning plus the final answer.
+          # use max. Max reasoning can spend most of the 20-minute per-call timeout on
+          # thinking; the 128K output cap leaves room for the final answer.
           CONFIG__REASONING_EFFORT: max
           # Opt both DeepSeek models into the generic reasoning_effort path so
           # config.reasoning_effort reaches Requesty for the Fireworks and DeepInfra model IDs.
