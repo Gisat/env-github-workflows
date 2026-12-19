@@ -501,9 +501,27 @@ review.
 
 ## PR Checks
 
-Lint, format check, test, and Docker build for Node.js projects.
+Lint, format check, build, test, and Docker build for Node.js projects.
 
-**Caller example**
+The shared workflow is a thin orchestrator. Each phase runs a repository-owned script when
+present, otherwise it falls back to the default npm command:
+
+| Phase | Repository script | Fallback |
+|-------|-------------------|----------|
+| install | `.github/ci/install.sh` | `npm ci` |
+| lint | `.github/ci/lint.sh` | `npm run lint` |
+| format check | `.github/ci/format-check.sh` | `npm run format:check` |
+| build | `.github/ci/build.sh` | `npm run build` |
+| test | `.github/ci/test.sh` | `npm test` |
+
+Scripts run from the repository root with `bash`, must be non-interactive, and must exit non-zero
+on failure. Keep external services, native libraries, containers, and test environment inside
+these scripts (and consumer-owned files they call), not in the shared workflow.
+`actions/setup-node`'s npm cache is enabled only when `package-lock.json` or
+`npm-shrinkwrap.json` is present, so repositories without an npm lockfile can supply
+`.github/ci/install.sh` without failing at Setup Node.js.
+
+**Caller example (Next.js, fallback scripts)**
 
 ```yaml
 name: PR Checks
@@ -527,6 +545,81 @@ jobs:
       run-docker-build: false
 ```
 
+**Caller example (`be-gisdata` backend with a repository test script)**
+
+The caller stays small; the repository fills the test environment in `.github/ci/test.sh` and
+its own Docker Compose/Dockerfile files. GDAL/micromamba and PostGIS remain owned by
+`be-gisdata`.
+
+```yaml
+name: PR Checks
+
+on:
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  checks:
+    uses: Gisat/env-github-workflows/.github/workflows/pr-checks.yml@main
+    with:
+      node-version: '24'
+      run-format-check: false
+      run-build: true
+```
+
+`.github/ci/test.sh` in `be-gisdata`:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+cleanup() {
+  docker compose -f docker-compose.test.yml down --volumes --remove-orphans || true
+}
+trap cleanup EXIT
+
+docker compose -f docker-compose.test.yml up -d --wait
+docker build --target builder -t be-gisdata:test .
+
+docker run --rm --network host \
+  -e AUTH_REQUIRED=false \
+  -e DB_HOST=localhost \
+  -e DB_PORT=5432 \
+  -e DB_NAME=gisdata \
+  -e DB_USER=postgres \
+  -e DB_PASSWORD=admin \
+  be-gisdata:test npm test
+```
+
+`docker-compose.test.yml` in `be-gisdata`:
+
+```yaml
+services:
+  postgis:
+    image: postgis/postgis:18-3.6
+    environment:
+      POSTGRES_DB: gisdata
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: admin
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d gisdata"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+```
+
+The repository's `Dockerfile` `builder` stage contains GDAL, dev dependencies, tests, and the
+build output. An explicit `FROM builder AS test` stage is also fine; target that stage instead.
+The `runner` stage is production-only (`npm ci --omit=dev` plus `dist`) and cannot run the test
+suite. `--network host` lets the test container reach PostGIS on `localhost:5432`. Tests and
+`vitest.config.*` must not be excluded by `.dockerignore`.
+
 **Inputs**
 
 | Input | Type | Default | Purpose |
@@ -534,6 +627,7 @@ jobs:
 | `node-version` | string | `lts/*` | Node.js version for `actions/setup-node` |
 | `run-lint` | boolean | `true` | Run the `lint` job |
 | `run-format-check` | boolean | `true` | Run the `format-check` job |
+| `run-build` | boolean | `false` | Run the `build` job |
 | `run-test` | boolean | `true` | Run the `test` job |
 | `run-docker-build` | boolean | `true` | Run the `docker-build` job |
 | `docker-image-tag` | string | `local/app:test` | Local tag for the built image |
@@ -542,14 +636,24 @@ jobs:
 
 **Prerequisites**
 
-- `package-lock.json` committed (`npm ci` is used).
-- `package.json` scripts named exactly `lint`, `format:check`, and `test`.
+- `package-lock.json` committed when using the default `npm ci` fallback; provide
+  `.github/ci/install.sh` if the repository needs another install command (for example
+  `npm install` or pnpm). The npm dependency cache is enabled only when an npm lockfile exists.
+- `package.json` scripts named `lint`, `format:check`, and `test` when using fallbacks; provide
+  the matching `.github/ci/<phase>.sh` script to override a phase. Set `run-format-check: false`
+  for repositories without a `format:check` script. Add a `build` script or `.github/ci/build.sh`
+  when `run-build: true`.
 - A `Dockerfile` at the repository root when `run-docker-build` is left enabled.
 - The caller must grant `contents: read` and `actions: write` (`actions: write` is required by the
   `type=gha` Docker cache).
+- Phase scripts are run with `bash` from the repository root; they do not need the executable
+  bit, but they must fail with a non-zero exit code on errors and clean up any containers or
+  services they start.
 
 **Behaviour to be aware of**
 
+- The `build`, `lint`, `format-check`, `test`, and `docker-build` jobs run in parallel. The
+  `build` job is opt-in so existing callers without a `build` script keep working.
 - Runs are serialized for the same PR ref instead of cancelling an in-flight run. A cancelled run
   leaves `cancelled` check runs on the PR head, and PR-Agent's auto-approval CI gate counts them
   as failures; check runs cannot be deleted. A new push waits for the in-flight run, and only the
@@ -557,6 +661,9 @@ jobs:
 - PR Checks is intentionally limited to the default branch for stacked pull requests. Stack layers
   targeting `next/*` have no CI run; set `require_ci: false` in the PR Agent caller for those
   layers. See [Deferring CI to branch protection](#deferring-ci-to-branch-protection).
+- The `docker-build` job builds a single-platform image for a smoke build.
+- All jobs, including the script-driven test job, are part of the same `pr-checks.yml` run, so
+  `wait-for-checks.yml` waits for them before PR Agent reviews.
 
 ---
 

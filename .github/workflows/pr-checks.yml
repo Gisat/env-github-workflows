@@ -1,5 +1,10 @@
 name: PR Checks
 
+# Generic Node.js checks. Each phase runs a repository-owned script when present, otherwise a
+# default npm command. Repositories whose tests need external services, native libraries, or
+# other repository-specific dependencies provide .github/ci/<phase>.sh (for example test.sh) so
+# the shared workflow stays dependency-agnostic.
+
 on:
   workflow_call:
     inputs:
@@ -15,6 +20,10 @@ on:
         description: Run the format-check job
         type: boolean
         default: true
+      run-build:
+        description: Run the build job
+        type: boolean
+        default: false
       run-test:
         description: Run the test job
         type: boolean
@@ -54,13 +63,25 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ inputs.node-version }}
-          cache: npm
+          cache: ${{ hashFiles('package-lock.json', 'npm-shrinkwrap.json') != '' && 'npm' || '' }}
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          set -euo pipefail
+          if [ -f .github/ci/install.sh ]; then
+            bash .github/ci/install.sh
+          else
+            npm ci
+          fi
 
       - name: Lint
-        run: npm run lint
+        run: |
+          set -euo pipefail
+          if [ -f .github/ci/lint.sh ]; then
+            bash .github/ci/lint.sh
+          else
+            npm run lint
+          fi
 
   format-check:
     if: ${{ inputs.run-format-check }}
@@ -74,13 +95,57 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ inputs.node-version }}
-          cache: npm
+          cache: ${{ hashFiles('package-lock.json', 'npm-shrinkwrap.json') != '' && 'npm' || '' }}
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          set -euo pipefail
+          if [ -f .github/ci/install.sh ]; then
+            bash .github/ci/install.sh
+          else
+            npm ci
+          fi
 
       - name: Format check
-        run: npm run format:check
+        run: |
+          set -euo pipefail
+          if [ -f .github/ci/format-check.sh ]; then
+            bash .github/ci/format-check.sh
+          else
+            npm run format:check
+          fi
+
+  build:
+    if: ${{ inputs.run-build }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: ${{ hashFiles('package-lock.json', 'npm-shrinkwrap.json') != '' && 'npm' || '' }}
+
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          if [ -f .github/ci/install.sh ]; then
+            bash .github/ci/install.sh
+          else
+            npm ci
+          fi
+
+      - name: Build
+        run: |
+          set -euo pipefail
+          if [ -f .github/ci/build.sh ]; then
+            bash .github/ci/build.sh
+          else
+            npm run build
+          fi
 
   test:
     if: ${{ inputs.run-test }}
@@ -94,13 +159,25 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ inputs.node-version }}
-          cache: npm
+          cache: ${{ hashFiles('package-lock.json', 'npm-shrinkwrap.json') != '' && 'npm' || '' }}
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          set -euo pipefail
+          if [ -f .github/ci/install.sh ]; then
+            bash .github/ci/install.sh
+          else
+            npm ci
+          fi
 
       - name: Test
-        run: npm test
+        run: |
+          set -euo pipefail
+          if [ -f .github/ci/test.sh ]; then
+            bash .github/ci/test.sh
+          else
+            npm test
+          fi
 
   docker-build:
     if: ${{ inputs.run-docker-build }}

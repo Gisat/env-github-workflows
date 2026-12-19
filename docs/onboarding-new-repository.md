@@ -19,7 +19,7 @@ A target repository gets small **caller workflows** that invoke the shared workf
 
 | Component | File in the target repository | Purpose |
 |---|---|---|
-| PR Checks | `.github/workflows/pr-checks.yml` | lint, format check, test, Docker build |
+| PR Checks | `.github/workflows/pr-checks.yml` | lint, format check, build, test, Docker build |
 | PR Agent | `.github/workflows/pr-agent.yml` | automated pull-request review and gated auto-approval |
 | Release | `.github/workflows/release.yml` | semantic-release + GHCR image |
 | Issues sync | `.github/workflows/issues-sync.yml` | GitHub issues → Notion |
@@ -99,6 +99,91 @@ jobs:
       node-version: '22'
       run-docker-build: false
 ```
+
+For `be-gisdata`-style backend services, keep the same caller and provide the test environment
+through repository-owned phase scripts. The shared workflow runs `.github/ci/<phase>.sh` when
+present and otherwise falls back to npm:
+
+| Phase | Repository script | Fallback |
+|---|---|---|
+| install | `.github/ci/install.sh` | `npm ci` |
+| lint | `.github/ci/lint.sh` | `npm run lint` |
+| format check | `.github/ci/format-check.sh` | `npm run format:check` |
+| build | `.github/ci/build.sh` | `npm run build` |
+| test | `.github/ci/test.sh` | `npm test` |
+
+`be-gisdata` keeps its caller small and puts GDAL/PostGIS logic in `.github/ci/test.sh`:
+
+```yaml
+name: PR Checks
+
+on:
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  checks:
+    uses: Gisat/env-github-workflows/.github/workflows/pr-checks.yml@main
+    with:
+      node-version: '24'
+      run-format-check: false
+      run-build: true
+```
+
+`.github/ci/test.sh` in `be-gisdata`:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+cleanup() {
+  docker compose -f docker-compose.test.yml down --volumes --remove-orphans || true
+}
+trap cleanup EXIT
+
+docker compose -f docker-compose.test.yml up -d --wait
+docker build --target builder -t be-gisdata:test .
+
+docker run --rm --network host \
+  -e AUTH_REQUIRED=false \
+  -e DB_HOST=localhost \
+  -e DB_PORT=5432 \
+  -e DB_NAME=gisdata \
+  -e DB_USER=postgres \
+  -e DB_PASSWORD=admin \
+  be-gisdata:test npm test
+```
+
+`docker-compose.test.yml` in `be-gisdata`:
+
+```yaml
+services:
+  postgis:
+    image: postgis/postgis:18-3.6
+    environment:
+      POSTGRES_DB: gisdata
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: admin
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d gisdata"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+```
+
+`be-gisdata`'s `Dockerfile` `builder` stage includes GDAL (via micromamba), dev dependencies,
+source/tests, and the build output. An explicit `FROM builder AS test` stage can be targeted
+instead. Do not target the `runner` stage: it has production dependencies only and cannot run
+the test suite. The test container uses `--network host` to reach PostGIS on `localhost:5432`;
+tests and `vitest.config.*` must not be excluded by `.dockerignore`. Scripts run from the
+repository root with `bash`, must be non-interactive, exit non-zero on failure, and clean up any
+containers or services they start.
 
 ### 2.2 PR Agent
 
@@ -274,11 +359,25 @@ string, and `required: true` only verifies that the caller passed it, not that i
 
 ### PR Checks
 
-- `package-lock.json` committed (`npm ci` is used).
-- `package.json` scripts named exactly `lint`, `format:check`, and `test`.
+- `package-lock.json` committed when using the default `npm ci` fallback; provide
+  `.github/ci/install.sh` if the repository needs another install command (for example
+  `npm install` or pnpm). The npm dependency cache is enabled only when an npm lockfile exists.
+- `package.json` scripts named `lint`, `format:check`, and `test` when using fallbacks; provide
+  the matching `.github/ci/<phase>.sh` script to override a phase. Set `run-format-check: false`
+  when there is no `format:check` script. Add a `build` script or `.github/ci/build.sh` and set
+  `run-build: true` for backend services.
 - A `Dockerfile` at the repository root when `run-docker-build` is left enabled.
 - Caller grants `contents: read` and `actions: write` (`actions: write` is required by the
   `type=gha` Docker cache).
+- For a `be-gisdata`-style repository, add `.github/ci/test.sh` that builds the test image from
+  the repository `Dockerfile` (the `builder` stage or an explicit `test` stage), starts its
+  services (for example PostGIS via Docker Compose), and runs `npm test` inside the container.
+  Keep GDAL/micromamba, service containers, and test environment in the consumer repository.
+  The `runner` stage is production-only and cannot run tests.
+- Phase scripts run from the repository root with `bash`, need no executable bit, must be
+  non-interactive, and must exit non-zero on failure and clean up services they start.
+- The shared PR Checks workflow has no service or native-dependency inputs; it stays generic
+  across Next.js applications and Node.js backends.
 
 ### PR Agent
 
@@ -443,7 +542,9 @@ After the callers and `renovate.json` are committed:
    (or run `actionlint` if installed).
 2. The secrets exist under *Settings → Secrets and variables → Actions*.
 3. Open a pull request:
-   - PR Checks runs `lint`, `format:check`, `test`, and `docker-build` as configured.
+   - PR Checks runs `lint`, `format:check`, `build` (when `run-build: true`), `test` (when
+     `run-test: true`), and `docker-build` as configured. For `be-gisdata`, confirm
+     `.github/ci/test.sh` runs tests inside the built image against PostGIS.
    - PR Agent posts a review. It is skipped for forks and bot-authored PRs by design.
    - If auto-approval is enabled and the PR is clean and within the gates, PR Agent submits an
      approving review. Check the PR's review status, and the `PR Agent - Review` check when
@@ -475,8 +576,10 @@ After the callers and `renovate.json` are committed:
 | Auto-approval never happens on a PR with no CI | `require_ci: false` is not set (or `statuses: write` is missing), so PR-Agent's CI gate sees `none` and vetoes. Set `require_ci: false` and grant `statuses: write`; the workflow publishes `pr-agent/ci-deferred`. On a PR where CI runs, keep `require_ci: true` and run `wait-for-checks.yml`; `pr-agent/ci-deferred` does not override a pending or failing check run. See [Deferring CI to branch protection](../README.md#deferring-ci-to-branch-protection). |
 | PR Agent approved a PR with red CI and it could merge | Branch protection does not require the CI checks, so deferring CI (`require_ci: false`) is unsafe. Require the CI checks in branch protection, or set `require_ci: true` and use `wait-for-checks.yml` where CI runs. |
 | `wait-for-checks` times out or finds no run | `workflows` names a file that does not run for this PR (wrong name, path-filtered, or the caller's own file, which would wait on itself). Use the PR Checks caller file name and pass any additional required CI files in the same input. |
-| PR Checks fails at `npm ci` | `package-lock.json` is missing or out of date. |
-| PR Checks `lint`/`test` not found | `package.json` scripts are not named exactly `lint`, `format:check`, `test`. |
+| PR Checks fails at `npm ci` | `package-lock.json` is missing or out of date; add `.github/ci/install.sh` for another install command such as `npm install`. |
+| PR Checks `lint`/`test` not found | `package.json` scripts are not named `lint`, `format:check`, `test`; add the matching `.github/ci/<phase>.sh` script or disable the job. |
+| PR Checks test fails connecting to PostGIS | In `.github/ci/test.sh`, start PostGIS (for example `docker compose up -d --wait`) and run the test container with `--network host` (or a shared Docker network) using `DB_HOST=localhost` and the published port. |
+| PR Checks GDAL tests fail | Run tests inside the repository `Dockerfile` test/builder stage that includes GDAL, not in a plain Node runner. Ensure tests and `vitest.config.*` are not excluded by `.dockerignore`. |
 | Release does not bump | No conventional commits on `main`, or `.releaserc.json` is missing/invalid. |
 | Release cannot push | `DEPLOY_KEY` is missing or lacks write access. |
 | Renovate does nothing | App not installed, config not on the default branch, or the app lacks access to the repository. |
@@ -487,7 +590,7 @@ After the callers and `renovate.json` are committed:
 
 | Workflow | File | Caller trigger | Caller permissions | Inputs | Secrets |
 |---|---|---|---|---|---|
-| PR Checks | `pr-checks.yml` | `pull_request` (PRs to the default branch; + `merge_group` if queued) | `contents: read`, `actions: write` | `node-version`, `run-lint`, `run-format-check`, `run-test`, `run-docker-build`, `docker-image-tag` | none |
+| PR Checks | `pr-checks.yml` | `pull_request` (PRs to the default branch; + `merge_group` if queued) | `contents: read`, `actions: write` | `node-version`, `run-lint`, `run-format-check`, `run-build`, `run-test`, `run-docker-build`, `docker-image-tag` | none |
 | PR Agent | `pr-agent.yml` | `pull_request` | `contents: read`, `issues: write`, `pull-requests: write` (add `checks: read` and `statuses: read` for `auto_approve`, or `statuses: write` when `require_ci: false`; plus `checks: write` for `publish_review_status`) | `max_inline_threads` (default `3`), `auto_approve` (default `false`), `require_ci` (default `true`; set `false` for PRs with no CI), `max_changed_lines` (default `400`), `max_changed_files` (default `20`), `publish_review_status` (default `false`) | `REQUESTY_API_KEY` |
 | Wait for PR Checks | `wait-for-checks.yml` | `pull_request` (called before PR Agent for PRs where CI runs) | `actions: read` | `workflows` (default `pr-checks.yml`), `timeout_seconds` (default `1800`), `start_timeout_seconds` (default `600`), `poll_interval_seconds` (default `15`) | none |
 | Release | `release.yml` | `push` to `main` (+ `workflow_dispatch`) | `contents`, `issues`, `pull-requests`, `packages`, `actions` write | `node-version` | `DEPLOY_KEY` |
