@@ -102,6 +102,9 @@ jobs:
       OPENAI_KEY: ${{ secrets.REQUESTY_API_KEY }}
       OPENAI__API_BASE: https://router.requesty.ai/v1
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # Temporary: detailed PR-Agent logs for diagnosing review failures. Revert to INFO
+      # after diagnosis.
+      CONFIG__LOG_LEVEL: "DEBUG"
       CONFIG__TEMPERATURE: "0.2"
       # Models that must not receive a custom temperature. Both models in the chain are
       # DeepSeek V4.1 Flash, whose thinking mode ignores temperature, so the list is empty.
