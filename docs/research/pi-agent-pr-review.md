@@ -88,11 +88,11 @@ Requesty):
       "apiKey": "$REQUESTY_API_KEY",
       "models": [
         {
-          "id": "fireworks/deepseek-v4.1-flash-1214",
+          "id": "deepinfra/deepseek-v4.1-flash-1214",
           "name": "DeepSeek V4.1 Flash 1214",
           "reasoning": true,
-          "contextWindow": 500000,
-          "maxTokens": 131072,
+          "contextWindow": 1048576,
+          "maxTokens": 384000,
           "thinkingLevelMap": { "xhigh": "xhigh", "max": "max" },
           "compat": { "supportsReasoningEffort": true, "thinkingFormat": "openai" }
         },
@@ -100,8 +100,8 @@ Requesty):
           "id": "deepinfra/deepseek-v4.1-flash-1017",
           "name": "DeepSeek V4.1 Flash 1017",
           "reasoning": true,
-          "contextWindow": 500000,
-          "maxTokens": 131072,
+          "contextWindow": 1048576,
+          "maxTokens": 384000,
           "thinkingLevelMap": { "xhigh": "xhigh", "max": "max" },
           "compat": { "supportsReasoningEffort": true, "thinkingFormat": "openai" }
         }
@@ -112,9 +112,9 @@ Requesty):
 ```
 
 Open questions to verify before relying on this: whether Requesty accepts the
-`fireworks/...` and `deepinfra/...` IDs through OpenAI chat-completions streaming with
+`deepinfra/...` IDs through OpenAI chat-completions streaming with
 tool calls, whether `reasoning_effort: "max"` passes through as expected, and whether the
-500K/128K limits match Pi's accounting.
+1M/384K limits match Pi's accounting.
 
 Pi has built-in retry settings (`retry.enabled`, `retry.maxRetries`,
 `retry.provider.timeoutMs`, `httpIdleTimeoutMs`). It does not expose a simple

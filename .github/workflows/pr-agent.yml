@@ -109,19 +109,19 @@ jobs:
       # Models that must not receive a custom temperature. Both models in the chain are
       # DeepSeek V4.1 Flash, whose thinking mode ignores temperature, so the list is empty.
       CONFIG__NO_TEMPERATURE_MODELS: '[]'
-      # Per-call context. Both DeepSeek V4.1 Flash endpoints support 1M; 500K leaves
-      # headroom for the output cap below.
-      CONFIG__MAX_MODEL_TOKENS: "500000"
-      CONFIG__CUSTOM_MODEL_MAX_TOKENS: "500000"
-      # Fireworks' 1214 endpoint caps output at 131K and 1017's DeepSeek spec is 384K.
-      # Cap each call at 128K so reasoning has room for a final answer (the 64K
-      # managed-policy cap was fully consumed by reasoning) while staying inside the
-      # 20-minute per-attempt timeout.
-      CONFIG__MAX_OUTPUT_TOKENS: "131072"
+      # Per-call context. Both DeepInfra endpoints support the full 1M context; the
+      # 384K output cap below leaves ~650K for input.
+      CONFIG__MAX_MODEL_TOKENS: "1048576"
+      CONFIG__CUSTOM_MODEL_MAX_TOKENS: "1048576"
+      # DeepInfra 1214 advertises up to 1M output and 1017's DeepSeek spec caps at
+      # 384K, so use the common maximum (384K) for both models. This removes the
+      # 131K/64K caps that reasoning could exhaust before the final answer.
+      CONFIG__MAX_OUTPUT_TOKENS: "384000"
       # Per-call LLM timeout. Each attempt gets up to 20 minutes and the step has no
       # total timeout, so a timed-out primary leaves the full budget for the fallback.
       # Timeouts move on to fallback_models and 5xx responses retry the same model once
-      # before falling back.
+      # before falling back. DeepInfra 1214 is slower (~55 tok/s), so the 20-minute
+      # timeout remains the practical per-attempt limit (~66K output tokens).
       CONFIG__AI_TIMEOUT: "1200"
       CONFIG__NUM_RETRIES: "1"
       CONFIG__RETRY_SAME_MODEL_ON_TIMEOUT: "false"
@@ -378,21 +378,22 @@ jobs:
       # so pinning the action ref alone would not pin the code that actually runs. Renovate
       # updates the tag and digest together; to pin manually:
       #   docker buildx imagetools inspect pragent/pr-agent:<version>-github_action --format '{{.Manifest.Digest}}'
-      # Review model: best cost/quality. Primary is Fireworks AI's 1214 endpoint (161 tok/s
-      # measured by Requesty, $0.15/$0.60 per 1M) and fallback is DeepInfra's 1017 endpoint
-      # (131 tok/s, $0.098/$0.294). Pin Requesty's endpoints so the output cap is not
-      # limited by the 64K managed-policy route. The openai/ prefix is litellm's transport
-      # prefix for the OpenAI-compatible Requesty endpoint.
+      # Review model: best cost/quality. Primary is DeepInfra's 1214 endpoint
+      # (55 tok/s measured by Requesty, $0.098/$0.294 per 1M) and fallback is
+      # DeepInfra's 1017 endpoint (129 tok/s, $0.098/$0.294). Pin Requesty's
+      # endpoints so the output cap is not limited by the 64K managed-policy route.
+      # The openai/ prefix is litellm's transport prefix for the OpenAI-compatible
+      # Requesty endpoint.
       - name: "PR Agent (DeepSeek V4.1 Flash)"
         uses: docker://pragent/pr-agent:0.51.0-github_action@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd
         env:
           CONFIG__ENABLE_AUTO_APPROVAL: ${{ inputs.auto_approve && steps.pr_size.outputs.within_cap == 'true' }}
-          CONFIG__MODEL: openai/fireworks/deepseek-v4.1-flash-1214
+          CONFIG__MODEL: openai/deepinfra/deepseek-v4.1-flash-1214
           CONFIG__FALLBACK_MODELS: '["openai/deepinfra/deepseek-v4.1-flash-1017"]'
           # DeepSeek V4.1 Flash supports none/low/medium/high/xhigh/max in Requesty;
-          # use max. Max reasoning can spend most of the 20-minute per-call timeout on
-          # thinking; the 128K output cap leaves room for the final answer.
+          # use max. The 384K output cap leaves room for reasoning plus the final
+          # answer, subject to the per-attempt timeout above.
           CONFIG__REASONING_EFFORT: max
           # Opt both DeepSeek models into the generic reasoning_effort path so
-          # config.reasoning_effort reaches Requesty for the Fireworks and DeepInfra model IDs.
-          CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: '["fireworks/deepseek-v4.1-flash-1214", "deepinfra/deepseek-v4.1-flash-1017"]'
+          # config.reasoning_effort reaches Requesty for both DeepInfra model IDs.
+          CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: '["deepinfra/deepseek-v4.1-flash-1214", "deepinfra/deepseek-v4.1-flash-1017"]'
