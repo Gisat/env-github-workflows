@@ -302,6 +302,9 @@ permissions:
 jobs:
   release:
     uses: Gisat/env-github-workflows/.github/workflows/release.yml@main
+    with:
+      # Use linux/amd64,linux/arm64 for multi-arch images (sets up QEMU).
+      platforms: linux/amd64
     secrets:
       DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
 ```
@@ -426,11 +429,13 @@ string, and `required: true` only verifies that the caller passed it, not that i
 
 ### Release
 
-- `package.json` with a `build` script.
+- `package.json` with a `build` script that runs without runtime secrets or services, or
+  `.github/ci/build.sh` to override the build phase; `.github/ci/install.sh` overrides `npm ci`
+  the same way as in PR Checks.
 - `"private": true` in `package.json` if the package must not be published to npm.
 - A `Dockerfile` at the repository root for the image build.
 - Conventional commit messages (`feat:`, `fix:`, …) on `main`.
-- A `.releaserc.json` (or equivalent semantic-release config). The workflow expects the exec
+- A `.releaserc.json` (or `.releaserc`; semantic-release accepts both) config. The workflow expects the exec
   plugin to write `.release-version`, which it then reads:
 
   ```json
@@ -461,6 +466,8 @@ string, and `required: true` only verifies that the caller passed it, not that i
 - A deploy key (`DEPLOY_KEY`) with write access, because the workflow checks out with `ssh-key`
   and semantic-release pushes the version bump and changelog commit back to `main`.
 - The GHCR package must allow the repository's `GITHUB_TOKEN` to write to it.
+- Set `platforms` to `linux/amd64,linux/arm64` when the image must be multi-arch; the default is
+  `linux/amd64`.
 
 ### Issues sync
 
@@ -593,7 +600,7 @@ After the callers and `renovate.json` are committed:
 | PR Checks | `pr-checks.yml` | `pull_request` (PRs to the default branch; + `merge_group` if queued) | `contents: read`, `actions: write` | `node-version`, `run-lint`, `run-format-check`, `run-build`, `run-test`, `run-docker-build`, `docker-image-tag` | none |
 | PR Agent | `pr-agent.yml` | `pull_request` | `contents: read`, `issues: write`, `pull-requests: write` (add `checks: read` and `statuses: read` for `auto_approve`, or `statuses: write` when `require_ci: false`; plus `checks: write` for `publish_review_status`) | `max_inline_threads` (default `3`), `auto_approve` (default `false`), `require_ci` (default `true`; set `false` for PRs with no CI), `max_changed_lines` (default `400`), `max_changed_files` (default `20`), `publish_review_status` (default `false`) | `REQUESTY_API_KEY` |
 | Wait for PR Checks | `wait-for-checks.yml` | `pull_request` (called before PR Agent for PRs where CI runs) | `actions: read` | `workflows` (default `pr-checks.yml`), `timeout_seconds` (default `1800`), `start_timeout_seconds` (default `600`), `poll_interval_seconds` (default `15`) | none |
-| Release | `release.yml` | `push` to `main` (+ `workflow_dispatch`) | `contents`, `issues`, `pull-requests`, `packages`, `actions` write | `node-version` | `DEPLOY_KEY` |
+| Release | `release.yml` | `push` to `main` (+ `workflow_dispatch`) | `contents`, `issues`, `pull-requests`, `packages`, `actions` write | `node-version`, `platforms` (default `linux/amd64`) | `DEPLOY_KEY` |
 | Issues sync | `issues-sync.yml` | `schedule` (+ `workflow_dispatch`) | none required | none | `NOTION_SYNC_APP_ID`, `NOTION_SYNC_APP_KEY`, `NOTION_TOKEN`, `NOTION_TASK_DS`, `NOTION_PROJECT_DS`, `NOTION_USERS_DS` |
 
 The Renovate preset in `Gisat/env-github-workflows` (`renovate-preset.json`) is also a contract:

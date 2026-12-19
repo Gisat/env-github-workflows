@@ -700,6 +700,7 @@ jobs:
 | Input | Type | Default | Purpose |
 |-------|------|---------|---------|
 | `node-version` | string | `lts/*` | Node.js version for `actions/setup-node` |
+| `platforms` | string | `linux/amd64` | Target platforms for the Docker build, for example `linux/amd64,linux/arm64`. Multi-platform values enable QEMU before Buildx. |
 
 **Secrets**
 
@@ -712,13 +713,15 @@ The caller must grant `contents`, `issues`, `pull-requests`, `packages`, and `ac
 
 **Prerequisites**
 
-- `package.json` with a `build` script.
+- `package.json` with a `build` script, or `.github/ci/build.sh` to override the build phase; the
+  install phase falls back to `npm ci` and can be overridden with `.github/ci/install.sh` (same
+  contract as PR Checks).
 - `"private": true` in `package.json` if the package must not be published to npm
   (`@semantic-release/npm` skips publishing in that case).
 - A `Dockerfile` at the repository root for the image build.
 - Conventional commit messages (`feat:`, `fix:`, …) on `main`.
-- A `.releaserc.json` (or equivalent semantic-release config). The workflow expects the exec
-  plugin to write `.release-version`, which it then reads:
+- A `.releaserc.json` (or `.releaserc`; semantic-release accepts both) config. The workflow
+  expects the exec plugin to write `.release-version`, which it then reads:
 
   ```json
   {
@@ -753,9 +756,19 @@ The caller must grant `contents`, `issues`, `pull-requests`, `packages`, and `ac
 - When the caller runs on `push` to `main`, semantic-release creates the release and then
   builds/pushes `ghcr.io/<owner>/<repo>` with semver and `latest` tags.
 - When the caller runs on `workflow_dispatch`, no release is created. The workflow reuses the
-  latest `v*` tag and only (re)builds the image if that tag does not already exist in GHCR.
+  latest `v*` tag and only (re)builds the image if that tag does not already exist in GHCR with
+  all requested `platforms`. If the existing tag is missing a requested platform (for example
+  after adding `linux/arm64`), the workflow rebuilds and pushes the multi-arch manifest.
 - Images are pushed to `ghcr.io/${{ github.repository }}`; the package must allow the
   repository's `GITHUB_TOKEN` to write to it.
+- The default `platforms` is `linux/amd64`, matching the previous single-platform build. Set
+  `platforms: linux/amd64,linux/arm64` for multi-arch images; the workflow sets up QEMU before
+  Buildx in that case. Multi-arch builds are slower, especially for images with native build
+  steps such as GDAL.
+- The workflow runs the install and build phases (`.github/ci/install.sh`/`.github/ci/build.sh`
+  when present, otherwise `npm ci`/`npm run build`) before semantic-release, so backend services
+  use the same release path as Next.js applications as long as the build compiles without runtime
+  secrets or services.
 - For a stack of dependent pull requests that should produce a single release, see
   [Stacked pull requests with releases (release train)](#stacked-pull-requests-with-releases-release-train).
 

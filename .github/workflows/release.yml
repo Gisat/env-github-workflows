@@ -7,6 +7,10 @@ on:
         description: Node.js version passed to actions/setup-node
         type: string
         default: lts/*
+      platforms:
+        description: Target platforms for the Docker build, for example linux/amd64,linux/arm64
+        type: string
+        default: linux/amd64
     secrets:
       DEPLOY_KEY:
         required: true
@@ -42,13 +46,25 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ inputs.node-version }}
-          cache: npm
+          cache: ${{ hashFiles('package-lock.json', 'npm-shrinkwrap.json') != '' && 'npm' || '' }}
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          set -euo pipefail
+          if [ -f .github/ci/install.sh ]; then
+            bash .github/ci/install.sh
+          else
+            npm ci
+          fi
 
       - name: Build
-        run: npm run build
+        run: |
+          set -euo pipefail
+          if [ -f .github/ci/build.sh ]; then
+            bash .github/ci/build.sh
+          else
+            npm run build
+          fi
 
       - name: Release
         id: release
@@ -102,14 +118,45 @@ jobs:
         env:
           IMAGE: ghcr.io/${{ github.repository }}
           VERSION: v${{ steps.release.outputs.new_release_version }}
+          PLATFORMS: ${{ inputs.platforms }}
         run: |
-          if docker manifest inspect "$IMAGE:$VERSION" > /dev/null 2>&1; then
-            echo "Image $IMAGE:$VERSION already exists, skipping docker build"
-            echo "docker_image_exists=true" >> "$GITHUB_OUTPUT"
-          else
+          set -euo pipefail
+          if ! manifest=$(docker manifest inspect "$IMAGE:$VERSION" 2>/dev/null); then
             echo "Image $IMAGE:$VERSION does not exist, proceeding with build"
             echo "docker_image_exists=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+
+          published=$(printf '%s' "$manifest" | jq -r '
+            (.manifests // [])[]
+            | select(.platform.os != null and .platform.architecture != null)
+            | "\(.platform.os)/\(.platform.architecture)",
+              (if .platform.variant != null and .platform.variant != ""
+               then "\(.platform.os)/\(.platform.architecture)/\(.platform.variant)"
+               else empty end)
+          ' | sort -u)
+
+          missing=""
+          IFS=',' read -r -a requested <<< "$PLATFORMS"
+          for platform in "${requested[@]}"; do
+            platform="${platform//[[:space:]]/}"
+            [ -z "$platform" ] && continue
+            if ! grep -Fxq "$platform" <<< "$published"; then
+              missing="$missing $platform"
+            fi
+          done
+
+          if [ -n "$missing" ]; then
+            echo "Image $IMAGE:$VERSION exists but is missing platforms:$missing, proceeding with build"
+            echo "docker_image_exists=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Image $IMAGE:$VERSION already exists for $PLATFORMS, skipping docker build"
+            echo "docker_image_exists=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up QEMU
+        if: ${{ steps.check.outputs.docker_image_exists == 'false' && inputs.platforms != 'linux/amd64' }}
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Docker Buildx
         if: ${{ steps.check.outputs.docker_image_exists == 'false' }}
@@ -132,6 +179,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
+          platforms: ${{ inputs.platforms }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
