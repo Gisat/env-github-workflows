@@ -72,7 +72,7 @@ configuration.
 ## Sync GitHub Issues to Notion
 
 Mirrors repository issues into Notion via
-[`Gisat/ptr-github-issues-for-notion`](https://github.com/Gisat/ptr-github-issues-for-notion).
+[`Gisat/ptr-github-issues-for-notion@wip`](https://github.com/Gisat/ptr-github-issues-for-notion).
 
 **Caller example**
 
