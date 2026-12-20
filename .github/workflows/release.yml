@@ -121,18 +121,19 @@ jobs:
           PLATFORMS: ${{ inputs.platforms }}
         run: |
           set -euo pipefail
-          if ! manifest=$(docker manifest inspect "$IMAGE:$VERSION" 2>/dev/null); then
+          if ! manifest=$(docker manifest inspect --verbose "$IMAGE:$VERSION" 2>/dev/null); then
             echo "Image $IMAGE:$VERSION does not exist, proceeding with build"
             echo "docker_image_exists=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           published=$(printf '%s' "$manifest" | jq -r '
-            (.manifests // [])[]
-            | select(.platform.os != null and .platform.architecture != null)
-            | "\(.platform.os)/\(.platform.architecture)",
-              (if .platform.variant != null and .platform.variant != ""
-               then "\(.platform.os)/\(.platform.architecture)/\(.platform.variant)"
+            (if type == "array" then .[] else . end)
+            | (.Platform, .platform, .Descriptor.platform)
+            | select(. != null and .os != null and .architecture != null)
+            | "\(.os)/\(.architecture)",
+              (if .variant != null and .variant != ""
+               then "\(.os)/\(.architecture)/\(.variant)"
                else empty end)
           ' | sort -u)
 
