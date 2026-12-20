@@ -49,10 +49,9 @@ Checks and Release caller examples to the repository's default branch.
 
 ## Repository access
 
-This repository is private, so GitHub must allow its reusable workflows to be used by other
-repositories: *Settings → Actions → General → Access* must be set to **Accessible from
-repositories in the Gisat organization**. The consuming repository must be in the same
-organization.
+This repository is public, so its reusable workflows are accessible to other repositories
+without an organization-level access setting. Gisat consuming repositories are expected to
+live in the Gisat organization.
 
 ## Available workflows
 
@@ -73,7 +72,7 @@ configuration.
 ## Sync GitHub Issues to Notion
 
 Mirrors repository issues into Notion via
-[`Gisat/ptr-github-issues-for-notion`](https://github.com/Gisat/ptr-github-issues-for-notion).
+[`Gisat/ptr-github-issues-for-notion@wip`](https://github.com/Gisat/ptr-github-issues-for-notion).
 
 **Caller example**
 
@@ -233,6 +232,8 @@ event-triggered workflow in this repository.
   attempt gets up to 20 minutes, which remains the practical per-attempt limit (~66K output
   tokens) on the slower 1214 endpoint. A failed review command fails the job instead of
   reporting a green run.
+- PR-Agent currently runs with `CONFIG__LOG_LEVEL: "DEBUG"`; the workflow marks this as a
+  temporary diagnostic setting and says to revert it to `INFO` after diagnosis.
 - Pushes trigger a full `/review`, not an incremental `/review -i`. Incremental reviews only see
   the delta since the previous run and produced false positives that claimed surviving code had
   been removed.
@@ -249,14 +250,17 @@ event-triggered workflow in this repository.
   logic, deploy safety, duplication, and dead-code tracks; style, naming, formatting, lint-only,
   and generic refactors are out of scope; findings must be high-confidence with a concrete
   trigger scenario.
-- Each hunk is sent with up to 40 extra lines of preceding context, and PR-Agent may expand to
-  the enclosing function. Earlier findings are kept in the prompt, and a human-resolved inline
-  thread suppresses the same finding unless the code changes.
+- Each hunk is configured with up to 40 extra lines of preceding context and 20 following lines,
+  and PR-Agent may expand to the enclosing function. PR-Agent 0.51.0 caps `patch_extra_lines_*`
+  at 10 (`MAX_EXTRA_LINES`), so the wider configured values take effect only on a future version
+  that honors them. Earlier findings are kept in the prompt, and a human-resolved inline thread
+  suppresses the same finding unless the code changes.
 - Model, fallback models, and review thresholds are set through `CONFIG__*`, `PR_REVIEWER__*`
   and `GITHUB_ACTION_CONFIG__*` environment variables in the shared workflow. Adjust
-  `CONFIG__MODEL` there if a repository should use a different model.
-- Reviews run with a 500k-token per-call context. If a diff still exceeds that budget, PR-Agent
-  splits it into up to 8 parallel chunk reviews and merges the results instead of dropping files.
+  `CONFIG__MODEL` there to change the model for all consumers.
+- Reviews run with the full 1M-token per-call context. If a diff still exceeds that budget,
+  PR-Agent splits it into up to 8 parallel chunk reviews and merges the results instead of
+  dropping files.
 - Auto-approval is additionally capped by changed lines (default `400`, the evidence-based
   ceiling) and changed files (default `20`). A PR above either cap is still reviewed but is
   labelled `needs-human-review` and is never auto-approved. The label is also a gate: while it is
@@ -346,15 +350,6 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
-permissions:
-  contents: read
-  issues: write
-  pull-requests: write
-  checks: read
-  # statuses: write covers the read the CI gate needs and publishes pr-agent/ci-deferred
-  # for PRs with no CI.
-  statuses: write
-
 # Do not add a caller-level concurrency group with cancel-in-progress: true. Cancelling this
 # run also cancels the called pr-agent.yml job and leaves a cancelled `review / pr_agent` check
 # run on the PR head. PR-Agent counts a cancelled check run as a CI failure and a check run
@@ -376,6 +371,14 @@ jobs:
     needs: wait-for-checks
     # Run even when the wait was skipped for a stacked PR.
     if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      checks: read
+      # statuses: write covers the read the CI gate needs and publishes pr-agent/ci-deferred
+      # for PRs with no CI.
+      statuses: write
     uses: Gisat/env-github-workflows/.github/workflows/pr-agent.yml@main
     with:
       auto_approve: true
@@ -660,9 +663,10 @@ suite. `--network host` lets the test container reach PostGIS on `localhost:5432
   leaves `cancelled` check runs on the PR head, and PR-Agent's auto-approval CI gate counts them
   as failures; check runs cannot be deleted. A new push waits for the in-flight run, and only the
   latest pending run is kept.
-- PR Checks is intentionally limited to the default branch for stacked pull requests. Stack layers
-  targeting `next/*` have no CI run; set `require_ci: false` in the PR Agent caller for those
-  layers. See [Deferring CI to branch protection](#deferring-ci-to-branch-protection).
+- The shared PR Checks workflow has no branch filter; the caller examples limit PR Checks to the
+  default branch, so stacked pull requests targeting `next/*` have no CI run. Set
+  `require_ci: false` in the PR Agent caller for those layers. See
+  [Deferring CI to branch protection](#deferring-ci-to-branch-protection).
 - The `docker-build` job builds a single-platform image for a smoke build.
 - All jobs, including the script-driven test job, are part of the same `pr-checks.yml` run, so
   `wait-for-checks.yml` waits for them before PR Agent reviews.
@@ -702,7 +706,7 @@ jobs:
 | Input | Type | Default | Purpose |
 |-------|------|---------|---------|
 | `node-version` | string | `lts/*` | Node.js version for `actions/setup-node` |
-| `platforms` | string | `linux/amd64` | Target platforms for the Docker build, for example `linux/amd64,linux/arm64`. Multi-platform values enable QEMU before Buildx. |
+| `platforms` | string | `linux/amd64` | Target platforms for the Docker build, for example `linux/amd64,linux/arm64`. Any value other than `linux/amd64` enables QEMU before Buildx. |
 
 **Secrets**
 
@@ -760,8 +764,11 @@ The caller must grant `contents`, `issues`, `pull-requests`, `packages`, and `ac
   builds/pushes `ghcr.io/<owner>/<repo>` with semver and `latest` tags.
 - When the caller runs on `workflow_dispatch`, no release is created. The workflow reuses the
   latest `v*` tag and only (re)builds the image if that tag does not already exist in GHCR with
-  all requested `platforms`. If the existing tag is missing a requested platform (for example
-  after adding `linux/arm64`), the workflow rebuilds and pushes the multi-arch manifest.
+  all requested `platforms`. If no `v*` tag exists, `new_release_published` is false and no
+  image build runs. If the existing tag is missing a requested platform (for example after
+  adding `linux/arm64`), the workflow rebuilds and pushes the multi-arch manifest.
+- The workflow uses `concurrency` with group `${{ github.workflow }}-${{ github.ref }}` and
+  `cancel-in-progress: true`, so a newer release run on the same ref cancels an in-flight one.
 - Images are pushed to `ghcr.io/${{ github.repository }}`; the package must allow the
   repository's `GITHUB_TOKEN` to write to it.
 - The default `platforms` is `linux/amd64`, matching the previous single-platform build. Set
@@ -948,5 +955,7 @@ Notes:
   rules, schedules, timezones, automerge, and version caps belong in the consuming repository.
 - Never add real secret values to a workflow file. Reference them as `${{ secrets.NAME }}` and
   document the name in the tables above.
-- Keep these workflows `workflow_call`-only. Do not add `push`, `pull_request`, `schedule`, or
-  `workflow_dispatch` triggers here; triggers belong in the caller workflows.
+- Keep the shared workflows `workflow_call`-only. Do not add `push`, `pull_request`, `schedule`,
+  or `workflow_dispatch` triggers to them; triggers belong in the caller workflows. The only
+  exception is `.github/workflows/pr-agent-self.yml`, which reviews this repository's own pull
+  requests.
