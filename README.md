@@ -350,15 +350,6 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
 
-permissions:
-  contents: read
-  issues: write
-  pull-requests: write
-  checks: read
-  # statuses: write covers the read the CI gate needs and publishes pr-agent/ci-deferred
-  # for PRs with no CI.
-  statuses: write
-
 # Do not add a caller-level concurrency group with cancel-in-progress: true. Cancelling this
 # run also cancels the called pr-agent.yml job and leaves a cancelled `review / pr_agent` check
 # run on the PR head. PR-Agent counts a cancelled check run as a CI failure and a check run
@@ -380,6 +371,14 @@ jobs:
     needs: wait-for-checks
     # Run even when the wait was skipped for a stacked PR.
     if: ${{ !cancelled() }}
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      checks: read
+      # statuses: write covers the read the CI gate needs and publishes pr-agent/ci-deferred
+      # for PRs with no CI.
+      statuses: write
     uses: Gisat/env-github-workflows/.github/workflows/pr-agent.yml@main
     with:
       auto_approve: true
