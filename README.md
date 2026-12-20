@@ -706,7 +706,7 @@ jobs:
 | Input | Type | Default | Purpose |
 |-------|------|---------|---------|
 | `node-version` | string | `lts/*` | Node.js version for `actions/setup-node` |
-| `platforms` | string | `linux/amd64` | Target platforms for the Docker build, for example `linux/amd64,linux/arm64`. Multi-platform values enable QEMU before Buildx. |
+| `platforms` | string | `linux/amd64` | Target platforms for the Docker build, for example `linux/amd64,linux/arm64`. Any value other than `linux/amd64` enables QEMU before Buildx. |
 
 **Secrets**
 
@@ -764,8 +764,11 @@ The caller must grant `contents`, `issues`, `pull-requests`, `packages`, and `ac
   builds/pushes `ghcr.io/<owner>/<repo>` with semver and `latest` tags.
 - When the caller runs on `workflow_dispatch`, no release is created. The workflow reuses the
   latest `v*` tag and only (re)builds the image if that tag does not already exist in GHCR with
-  all requested `platforms`. If the existing tag is missing a requested platform (for example
-  after adding `linux/arm64`), the workflow rebuilds and pushes the multi-arch manifest.
+  all requested `platforms`. If no `v*` tag exists, `new_release_published` is false and no
+  image build runs. If the existing tag is missing a requested platform (for example after
+  adding `linux/arm64`), the workflow rebuilds and pushes the multi-arch manifest.
+- The workflow uses `concurrency` with group `${{ github.workflow }}-${{ github.ref }}` and
+  `cancel-in-progress: true`, so a newer release run on the same ref cancels an in-flight one.
 - Images are pushed to `ghcr.io/${{ github.repository }}`; the package must allow the
   repository's `GITHUB_TOKEN` to write to it.
 - The default `platforms` is `linux/amd64`, matching the previous single-platform build. Set
