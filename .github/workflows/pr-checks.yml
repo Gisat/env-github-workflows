@@ -1,5 +1,11 @@
 name: PR Checks
 
+# Generic Node.js checks. Each phase runs a repository-owned script when present, otherwise a
+# default npm command. Repositories whose tests need external services, native libraries, or
+# other repository-specific dependencies provide .github/ci/<phase>.sh (for example test.sh) so
+# the shared workflow stays dependency-agnostic. Phase execution and fallbacks are implemented
+# once in .github/actions/ci-phase and shared with the Release workflow.
+
 on:
   workflow_call:
     inputs:
@@ -15,6 +21,10 @@ on:
         description: Run the format-check job
         type: boolean
         default: true
+      run-build:
+        description: Run the build job
+        type: boolean
+        default: false
       run-test:
         description: Run the test job
         type: boolean
@@ -54,13 +64,17 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ inputs.node-version }}
-          cache: npm
+          cache: ${{ hashFiles('package-lock.json', 'npm-shrinkwrap.json') != '' && 'npm' || '' }}
 
       - name: Install dependencies
-        run: npm ci
+        uses: $/.github/actions/ci-phase
+        with:
+          phase: install
 
       - name: Lint
-        run: npm run lint
+        uses: $/.github/actions/ci-phase
+        with:
+          phase: lint
 
   format-check:
     if: ${{ inputs.run-format-check }}
@@ -74,13 +88,41 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ inputs.node-version }}
-          cache: npm
+          cache: ${{ hashFiles('package-lock.json', 'npm-shrinkwrap.json') != '' && 'npm' || '' }}
 
       - name: Install dependencies
-        run: npm ci
+        uses: $/.github/actions/ci-phase
+        with:
+          phase: install
 
       - name: Format check
-        run: npm run format:check
+        uses: $/.github/actions/ci-phase
+        with:
+          phase: format-check
+
+  build:
+    if: ${{ inputs.run-build }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node-version }}
+          cache: ${{ hashFiles('package-lock.json', 'npm-shrinkwrap.json') != '' && 'npm' || '' }}
+
+      - name: Install dependencies
+        uses: $/.github/actions/ci-phase
+        with:
+          phase: install
+
+      - name: Build
+        uses: $/.github/actions/ci-phase
+        with:
+          phase: build
 
   test:
     if: ${{ inputs.run-test }}
@@ -94,13 +136,17 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ inputs.node-version }}
-          cache: npm
+          cache: ${{ hashFiles('package-lock.json', 'npm-shrinkwrap.json') != '' && 'npm' || '' }}
 
       - name: Install dependencies
-        run: npm ci
+        uses: $/.github/actions/ci-phase
+        with:
+          phase: install
 
       - name: Test
-        run: npm test
+        uses: $/.github/actions/ci-phase
+        with:
+          phase: test
 
   docker-build:
     if: ${{ inputs.run-docker-build }}

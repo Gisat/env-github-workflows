@@ -1,0 +1,17 @@
+name: CI phase
+description: Run a repository-owned CI phase script, or its default npm fallback
+
+inputs:
+  phase:
+    description: Phase to run (install, lint, format-check, build, test)
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Run phase
+      shell: bash
+      env:
+        PHASE: ${{ inputs.phase }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: bash "$ACTION_PATH/run-phase.sh"

@@ -501,9 +501,29 @@ review.
 
 ## PR Checks
 
-Lint, format check, test, and Docker build for Node.js projects.
+Lint, format check, build, test, and Docker build for Node.js projects.
 
-**Caller example**
+The shared workflow is a thin orchestrator. Each phase runs a repository-owned script when
+present, otherwise it falls back to the default npm command. Phase execution and fallbacks live in
+one shared composite action, `.github/actions/ci-phase`, used by both PR Checks and Release so the
+two workflows cannot drift:
+
+| Phase | Repository script | Fallback |
+|-------|-------------------|----------|
+| install | `.github/ci/install.sh` | `npm ci` |
+| lint | `.github/ci/lint.sh` | `npm run lint` |
+| format check | `.github/ci/format-check.sh` | `npm run format:check` |
+| build | `.github/ci/build.sh` | `npm run build` |
+| test | `.github/ci/test.sh` | `npm test` |
+
+Scripts run from the repository root with `bash`, must be non-interactive, and must exit non-zero
+on failure. Keep external services, native libraries, containers, and test environment inside
+these scripts (and consumer-owned files they call), not in the shared workflow.
+`actions/setup-node`'s npm cache is enabled only when `package-lock.json` or
+`npm-shrinkwrap.json` is present, so repositories without an npm lockfile can supply
+`.github/ci/install.sh` without failing at Setup Node.js.
+
+**Caller example (Next.js, fallback scripts)**
 
 ```yaml
 name: PR Checks
@@ -527,6 +547,81 @@ jobs:
       run-docker-build: false
 ```
 
+**Caller example (`be-gisdata` backend with a repository test script)**
+
+The caller stays small; the repository fills the test environment in `.github/ci/test.sh` and
+its own Docker Compose/Dockerfile files. GDAL/micromamba and PostGIS remain owned by
+`be-gisdata`.
+
+```yaml
+name: PR Checks
+
+on:
+  pull_request:
+    branches: [master]
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  checks:
+    uses: Gisat/env-github-workflows/.github/workflows/pr-checks.yml@main
+    with:
+      node-version: '24'
+      run-format-check: false
+      run-build: true
+```
+
+`.github/ci/test.sh` in `be-gisdata`:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+
+cleanup() {
+  docker compose -f docker-compose.test.yml down --volumes --remove-orphans || true
+}
+trap cleanup EXIT
+
+docker compose -f docker-compose.test.yml up -d --wait
+docker build --target builder -t be-gisdata:test .
+
+docker run --rm --network host \
+  -e AUTH_REQUIRED=false \
+  -e DB_HOST=localhost \
+  -e DB_PORT=5432 \
+  -e DB_NAME=gisdata \
+  -e DB_USER=postgres \
+  -e DB_PASSWORD=admin \
+  be-gisdata:test npm test
+```
+
+`docker-compose.test.yml` in `be-gisdata`:
+
+```yaml
+services:
+  postgis:
+    image: postgis/postgis:18-3.6
+    environment:
+      POSTGRES_DB: gisdata
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: admin
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d gisdata"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+```
+
+The repository's `Dockerfile` `builder` stage contains GDAL, dev dependencies, tests, and the
+build output. An explicit `FROM builder AS test` stage is also fine; target that stage instead.
+The `runner` stage is production-only (`npm ci --omit=dev` plus `dist`) and cannot run the test
+suite. `--network host` lets the test container reach PostGIS on `localhost:5432`. Tests and
+`vitest.config.*` must not be excluded by `.dockerignore`.
+
 **Inputs**
 
 | Input | Type | Default | Purpose |
@@ -534,6 +629,7 @@ jobs:
 | `node-version` | string | `lts/*` | Node.js version for `actions/setup-node` |
 | `run-lint` | boolean | `true` | Run the `lint` job |
 | `run-format-check` | boolean | `true` | Run the `format-check` job |
+| `run-build` | boolean | `false` | Run the `build` job |
 | `run-test` | boolean | `true` | Run the `test` job |
 | `run-docker-build` | boolean | `true` | Run the `docker-build` job |
 | `docker-image-tag` | string | `local/app:test` | Local tag for the built image |
@@ -542,14 +638,24 @@ jobs:
 
 **Prerequisites**
 
-- `package-lock.json` committed (`npm ci` is used).
-- `package.json` scripts named exactly `lint`, `format:check`, and `test`.
+- `package-lock.json` committed when using the default `npm ci` fallback; provide
+  `.github/ci/install.sh` if the repository needs another install command (for example
+  `npm install` or pnpm). The npm dependency cache is enabled only when an npm lockfile exists.
+- `package.json` scripts named `lint`, `format:check`, and `test` when using fallbacks; provide
+  the matching `.github/ci/<phase>.sh` script to override a phase. Set `run-format-check: false`
+  for repositories without a `format:check` script. Add a `build` script or `.github/ci/build.sh`
+  when `run-build: true`.
 - A `Dockerfile` at the repository root when `run-docker-build` is left enabled.
 - The caller must grant `contents: read` and `actions: write` (`actions: write` is required by the
   `type=gha` Docker cache).
+- Phase scripts are run with `bash` from the repository root; they do not need the executable
+  bit, but they must fail with a non-zero exit code on errors and clean up any containers or
+  services they start.
 
 **Behaviour to be aware of**
 
+- The `build`, `lint`, `format-check`, `test`, and `docker-build` jobs run in parallel. The
+  `build` job is opt-in so existing callers without a `build` script keep working.
 - Runs are serialized for the same PR ref instead of cancelling an in-flight run. A cancelled run
   leaves `cancelled` check runs on the PR head, and PR-Agent's auto-approval CI gate counts them
   as failures; check runs cannot be deleted. A new push waits for the in-flight run, and only the
@@ -557,6 +663,9 @@ jobs:
 - PR Checks is intentionally limited to the default branch for stacked pull requests. Stack layers
   targeting `next/*` have no CI run; set `require_ci: false` in the PR Agent caller for those
   layers. See [Deferring CI to branch protection](#deferring-ci-to-branch-protection).
+- The `docker-build` job builds a single-platform image for a smoke build.
+- All jobs, including the script-driven test job, are part of the same `pr-checks.yml` run, so
+  `wait-for-checks.yml` waits for them before PR Agent reviews.
 
 ---
 
@@ -593,6 +702,7 @@ jobs:
 | Input | Type | Default | Purpose |
 |-------|------|---------|---------|
 | `node-version` | string | `lts/*` | Node.js version for `actions/setup-node` |
+| `platforms` | string | `linux/amd64` | Target platforms for the Docker build, for example `linux/amd64,linux/arm64`. Multi-platform values enable QEMU before Buildx. |
 
 **Secrets**
 
@@ -605,13 +715,16 @@ The caller must grant `contents`, `issues`, `pull-requests`, `packages`, and `ac
 
 **Prerequisites**
 
-- `package.json` with a `build` script.
+- `package.json` with a `build` script, or `.github/ci/build.sh` to override the build phase; the
+  install phase falls back to `npm ci` and can be overridden with `.github/ci/install.sh`. Both
+  phases run through the same shared `.github/actions/ci-phase` action as PR Checks, so the phase
+  contract is identical.
 - `"private": true` in `package.json` if the package must not be published to npm
   (`@semantic-release/npm` skips publishing in that case).
 - A `Dockerfile` at the repository root for the image build.
 - Conventional commit messages (`feat:`, `fix:`, …) on `main`.
-- A `.releaserc.json` (or equivalent semantic-release config). The workflow expects the exec
-  plugin to write `.release-version`, which it then reads:
+- A `.releaserc.json` (or `.releaserc`; semantic-release accepts both) config. The workflow
+  expects the exec plugin to write `.release-version`, which it then reads:
 
   ```json
   {
@@ -646,9 +759,19 @@ The caller must grant `contents`, `issues`, `pull-requests`, `packages`, and `ac
 - When the caller runs on `push` to `main`, semantic-release creates the release and then
   builds/pushes `ghcr.io/<owner>/<repo>` with semver and `latest` tags.
 - When the caller runs on `workflow_dispatch`, no release is created. The workflow reuses the
-  latest `v*` tag and only (re)builds the image if that tag does not already exist in GHCR.
+  latest `v*` tag and only (re)builds the image if that tag does not already exist in GHCR with
+  all requested `platforms`. If the existing tag is missing a requested platform (for example
+  after adding `linux/arm64`), the workflow rebuilds and pushes the multi-arch manifest.
 - Images are pushed to `ghcr.io/${{ github.repository }}`; the package must allow the
   repository's `GITHUB_TOKEN` to write to it.
+- The default `platforms` is `linux/amd64`, matching the previous single-platform build. Set
+  `platforms: linux/amd64,linux/arm64` for multi-arch images; the workflow sets up QEMU before
+  Buildx in that case. Multi-arch builds are slower, especially for images with native build
+  steps such as GDAL.
+- The workflow runs the install and build phases through the shared `.github/actions/ci-phase`
+  action (`.github/ci/install.sh`/`.github/ci/build.sh` when present, otherwise
+  `npm ci`/`npm run build`) before semantic-release, so backend services use the same release path
+  as Next.js applications as long as the build compiles without runtime secrets or services.
 - For a stack of dependent pull requests that should produce a single release, see
   [Stacked pull requests with releases (release train)](#stacked-pull-requests-with-releases-release-train).
 
@@ -796,7 +919,11 @@ Renovate updates:
 - digest-pinned container actions such as
   `uses: docker://pragent/pr-agent:0.51.0-github_action@sha256:...`, updating the tag and digest
   together (Dependabot cannot update `docker://` references);
-- `FROM` images in Dockerfiles and service images in Compose files through its `docker` manager.
+- `FROM` images in Dockerfiles and service images in Compose files through its `docker` manager;
+- version-pinned Debian/APK packages in `Dockerfile` (`apt-get install pkg=version` or
+  `apk add pkg=version`) through the `deb`/`apk` datasources, when the consuming repository's
+  `renovate.json` supplies the matching `registryUrls`; unpinned packages and micromamba/conda
+  `create-args` are not updated automatically.
 
 Notes:
 
@@ -812,6 +939,9 @@ Notes:
 
 - Change a workflow here only. Consuming repositories reference it directly, so no copies exist
   to keep in sync.
+- CI phase execution lives in `.github/actions/ci-phase`; change the phase contract or fallback
+  commands there so PR Checks and Release stay in sync. Shared workflows reference it with `$/` so
+  the action resolves from this repository at the same commit as the called workflow.
 - Treat the `on: workflow_call` interface (inputs and secrets) as a contract. Adding optional
   inputs is safe; renaming or removing them breaks callers.
 - Treat `renovate-preset.json` as a contract too. Keep it generic; repository-specific package
