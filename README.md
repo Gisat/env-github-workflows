@@ -504,7 +504,9 @@ review.
 Lint, format check, build, test, and Docker build for Node.js projects.
 
 The shared workflow is a thin orchestrator. Each phase runs a repository-owned script when
-present, otherwise it falls back to the default npm command:
+present, otherwise it falls back to the default npm command. Phase execution and fallbacks live in
+one shared composite action, `.github/actions/ci-phase`, used by both PR Checks and Release so the
+two workflows cannot drift:
 
 | Phase | Repository script | Fallback |
 |-------|-------------------|----------|
@@ -714,8 +716,9 @@ The caller must grant `contents`, `issues`, `pull-requests`, `packages`, and `ac
 **Prerequisites**
 
 - `package.json` with a `build` script, or `.github/ci/build.sh` to override the build phase; the
-  install phase falls back to `npm ci` and can be overridden with `.github/ci/install.sh` (same
-  contract as PR Checks).
+  install phase falls back to `npm ci` and can be overridden with `.github/ci/install.sh`. Both
+  phases run through the same shared `.github/actions/ci-phase` action as PR Checks, so the phase
+  contract is identical.
 - `"private": true` in `package.json` if the package must not be published to npm
   (`@semantic-release/npm` skips publishing in that case).
 - A `Dockerfile` at the repository root for the image build.
@@ -765,10 +768,10 @@ The caller must grant `contents`, `issues`, `pull-requests`, `packages`, and `ac
   `platforms: linux/amd64,linux/arm64` for multi-arch images; the workflow sets up QEMU before
   Buildx in that case. Multi-arch builds are slower, especially for images with native build
   steps such as GDAL.
-- The workflow runs the install and build phases (`.github/ci/install.sh`/`.github/ci/build.sh`
-  when present, otherwise `npm ci`/`npm run build`) before semantic-release, so backend services
-  use the same release path as Next.js applications as long as the build compiles without runtime
-  secrets or services.
+- The workflow runs the install and build phases through the shared `.github/actions/ci-phase`
+  action (`.github/ci/install.sh`/`.github/ci/build.sh` when present, otherwise
+  `npm ci`/`npm run build`) before semantic-release, so backend services use the same release path
+  as Next.js applications as long as the build compiles without runtime secrets or services.
 - For a stack of dependent pull requests that should produce a single release, see
   [Stacked pull requests with releases (release train)](#stacked-pull-requests-with-releases-release-train).
 
@@ -936,6 +939,9 @@ Notes:
 
 - Change a workflow here only. Consuming repositories reference it directly, so no copies exist
   to keep in sync.
+- CI phase execution lives in `.github/actions/ci-phase`; change the phase contract or fallback
+  commands there so PR Checks and Release stay in sync. Shared workflows reference it with `$/` so
+  the action resolves from this repository at the same commit as the called workflow.
 - Treat the `on: workflow_call` interface (inputs and secrets) as a contract. Adding optional
   inputs is safe; renaming or removing them breaks callers.
 - Treat `renovate-preset.json` as a contract too. Keep it generic; repository-specific package

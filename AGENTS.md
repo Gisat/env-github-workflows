@@ -30,11 +30,16 @@ requests; all other workflow execution happens in consuming repositories.
   in `README.md`.
 - Reusable workflows and the Renovate preset are resolved from the default branch, so `main` must
   stay deployable and `renovate-preset.json` valid.
+- Shared composite actions live in `.github/actions/`. Reference them from shared workflows with
+  `uses: $/.github/actions/<name>` so the action resolves from this repository at the same commit
+  as the called workflow, not from the caller's checkout or a drifting branch.
 
 ## Layout
 
 - `.github/workflows/` — the shared reusable workflows, plus `pr-agent-self.yml` for this
   repository's own pull requests.
+- `.github/actions/` — shared composite actions used by the reusable workflows, such as
+  `ci-phase` for the CI phase contract.
 - `renovate-preset.json` — the shared Renovate preset; `renovate.json` is this repository's own
   Renovate config.
 - `README.md` — caller examples and per-workflow requirements.
