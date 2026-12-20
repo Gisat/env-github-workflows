@@ -49,10 +49,9 @@ Checks and Release caller examples to the repository's default branch.
 
 ## Repository access
 
-This repository is private, so GitHub must allow its reusable workflows to be used by other
-repositories: *Settings → Actions → General → Access* must be set to **Accessible from
-repositories in the Gisat organization**. The consuming repository must be in the same
-organization.
+This repository is public, so its reusable workflows are accessible to other repositories
+without an organization-level access setting. Gisat consuming repositories are expected to
+live in the Gisat organization.
 
 ## Available workflows
 
@@ -948,5 +947,7 @@ Notes:
   rules, schedules, timezones, automerge, and version caps belong in the consuming repository.
 - Never add real secret values to a workflow file. Reference them as `${{ secrets.NAME }}` and
   document the name in the tables above.
-- Keep these workflows `workflow_call`-only. Do not add `push`, `pull_request`, `schedule`, or
-  `workflow_dispatch` triggers here; triggers belong in the caller workflows.
+- Keep the shared workflows `workflow_call`-only. Do not add `push`, `pull_request`, `schedule`,
+  or `workflow_dispatch` triggers to them; triggers belong in the caller workflows. The only
+  exception is `.github/workflows/pr-agent-self.yml`, which reviews this repository's own pull
+  requests.
