@@ -101,89 +101,10 @@ jobs:
 ```
 
 For `be-gisdata`-style backend services, keep the same caller and provide the test environment
-through repository-owned phase scripts. The shared workflow runs `.github/ci/<phase>.sh` when
-present and otherwise falls back to npm:
-
-| Phase | Repository script | Fallback |
-|---|---|---|
-| install | `.github/ci/install.sh` | `npm ci` |
-| lint | `.github/ci/lint.sh` | `npm run lint` |
-| format check | `.github/ci/format-check.sh` | `npm run format:check` |
-| build | `.github/ci/build.sh` | `npm run build` |
-| test | `.github/ci/test.sh` | `npm test` |
-
-`be-gisdata` keeps its caller small and puts GDAL/PostGIS logic in `.github/ci/test.sh`:
-
-```yaml
-name: PR Checks
-
-on:
-  pull_request:
-    branches: [master]
-
-permissions:
-  contents: read
-  actions: write
-
-jobs:
-  checks:
-    uses: Gisat/env-github-workflows/.github/workflows/pr-checks.yml@main
-    with:
-      node-version: '24'
-      run-format-check: false
-      run-build: true
-```
-
-`.github/ci/test.sh` in `be-gisdata`:
-
-```bash
-#!/usr/bin/env bash
-set -euo pipefail
-
-cleanup() {
-  docker compose -f docker-compose.test.yml down --volumes --remove-orphans || true
-}
-trap cleanup EXIT
-
-docker compose -f docker-compose.test.yml up -d --wait
-docker build --target builder -t be-gisdata:test .
-
-docker run --rm --network host \
-  -e AUTH_REQUIRED=false \
-  -e DB_HOST=localhost \
-  -e DB_PORT=5432 \
-  -e DB_NAME=gisdata \
-  -e DB_USER=postgres \
-  -e DB_PASSWORD=admin \
-  be-gisdata:test npm test
-```
-
-`docker-compose.test.yml` in `be-gisdata`:
-
-```yaml
-services:
-  postgis:
-    image: postgis/postgis:18-3.6
-    environment:
-      POSTGRES_DB: gisdata
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: admin
-    ports:
-      - "5432:5432"
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres -d gisdata"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-```
-
-`be-gisdata`'s `Dockerfile` `builder` stage includes GDAL (via micromamba), dev dependencies,
-source/tests, and the build output. An explicit `FROM builder AS test` stage can be targeted
-instead. Do not target the `runner` stage: it has production dependencies only and cannot run
-the test suite. The test container uses `--network host` to reach PostGIS on `localhost:5432`;
-tests and `vitest.config.*` must not be excluded by `.dockerignore`. Scripts run from the
-repository root with `bash`, must be non-interactive, exit non-zero on failure, and clean up any
-containers or services they start.
+through repository-owned phase scripts. The phase-script contract (`.github/ci/<phase>.sh` with
+npm fallbacks) and the complete `be-gisdata` caller, `test.sh`, and Compose example are documented
+in the [PR Checks section of `README.md`](../README.md#pr-checks). Keep GDAL/micromamba, service
+containers, and test environment in the consumer repository.
 
 ### 2.2 PR Agent
 
