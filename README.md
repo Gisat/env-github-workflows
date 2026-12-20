@@ -663,9 +663,10 @@ suite. `--network host` lets the test container reach PostGIS on `localhost:5432
   leaves `cancelled` check runs on the PR head, and PR-Agent's auto-approval CI gate counts them
   as failures; check runs cannot be deleted. A new push waits for the in-flight run, and only the
   latest pending run is kept.
-- PR Checks is intentionally limited to the default branch for stacked pull requests. Stack layers
-  targeting `next/*` have no CI run; set `require_ci: false` in the PR Agent caller for those
-  layers. See [Deferring CI to branch protection](#deferring-ci-to-branch-protection).
+- The shared PR Checks workflow has no branch filter; the caller examples limit PR Checks to the
+  default branch, so stacked pull requests targeting `next/*` have no CI run. Set
+  `require_ci: false` in the PR Agent caller for those layers. See
+  [Deferring CI to branch protection](#deferring-ci-to-branch-protection).
 - The `docker-build` job builds a single-platform image for a smoke build.
 - All jobs, including the script-driven test job, are part of the same `pr-checks.yml` run, so
   `wait-for-checks.yml` waits for them before PR Agent reviews.
