@@ -232,6 +232,8 @@ event-triggered workflow in this repository.
   attempt gets up to 20 minutes, which remains the practical per-attempt limit (~66K output
   tokens) on the slower 1214 endpoint. A failed review command fails the job instead of
   reporting a green run.
+- PR-Agent currently runs with `CONFIG__LOG_LEVEL: "DEBUG"`; the workflow marks this as a
+  temporary diagnostic setting and says to revert it to `INFO` after diagnosis.
 - Pushes trigger a full `/review`, not an incremental `/review -i`. Incremental reviews only see
   the delta since the previous run and produced false positives that claimed surviving code had
   been removed.
@@ -248,14 +250,17 @@ event-triggered workflow in this repository.
   logic, deploy safety, duplication, and dead-code tracks; style, naming, formatting, lint-only,
   and generic refactors are out of scope; findings must be high-confidence with a concrete
   trigger scenario.
-- Each hunk is sent with up to 40 extra lines of preceding context, and PR-Agent may expand to
-  the enclosing function. Earlier findings are kept in the prompt, and a human-resolved inline
-  thread suppresses the same finding unless the code changes.
+- Each hunk is configured with up to 40 extra lines of preceding context and 20 following lines,
+  and PR-Agent may expand to the enclosing function. PR-Agent 0.51.0 caps `patch_extra_lines_*`
+  at 10 (`MAX_EXTRA_LINES`), so the wider configured values take effect only on a future version
+  that honors them. Earlier findings are kept in the prompt, and a human-resolved inline thread
+  suppresses the same finding unless the code changes.
 - Model, fallback models, and review thresholds are set through `CONFIG__*`, `PR_REVIEWER__*`
   and `GITHUB_ACTION_CONFIG__*` environment variables in the shared workflow. Adjust
-  `CONFIG__MODEL` there if a repository should use a different model.
-- Reviews run with a 500k-token per-call context. If a diff still exceeds that budget, PR-Agent
-  splits it into up to 8 parallel chunk reviews and merges the results instead of dropping files.
+  `CONFIG__MODEL` there to change the model for all consumers.
+- Reviews run with the full 1M-token per-call context. If a diff still exceeds that budget,
+  PR-Agent splits it into up to 8 parallel chunk reviews and merges the results instead of
+  dropping files.
 - Auto-approval is additionally capped by changed lines (default `400`, the evidence-based
   ceiling) and changed files (default `20`). A PR above either cap is still reviewed but is
   labelled `needs-human-review` and is never auto-approved. The label is also a gate: while it is
