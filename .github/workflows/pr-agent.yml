@@ -240,6 +240,11 @@ jobs:
       # delta since the previous run, which produced false positives that claimed a
       # surviving guard had been removed.
       GITHUB_ACTION_CONFIG__PUSH_COMMANDS: '["/review"]'
+      # PR-Agent skips a base-branch merge push ("Update branch") and a bot push by default,
+      # leaving the PR unreviewed behind a green check. Review those pushes instead; the
+      # wrapper on the PR-Agent step fails the job if PR-Agent still logs an action-level skip.
+      GITHUB_ACTION_CONFIG__PUSH_TRIGGER_IGNORE_MERGE_COMMITS: "false"
+      GITHUB_ACTION_CONFIG__PUSH_TRIGGER_IGNORE_BOT_COMMITS: "false"
       # Renamed from fail_on_tool_errors in v0.51.0. Fail the job when a command
       # (including /review) fails instead of reporting a green run with no review.
       GITHUB_ACTION_CONFIG__FAIL_ON_COMMAND_ERRORS: "true"

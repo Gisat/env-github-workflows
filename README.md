@@ -222,7 +222,9 @@ event-triggered workflow in this repository.
 
 - PRs from forks are skipped (`github.event.pull_request.head.repo.full_name == github.repository`).
 - PRs opened by bots are skipped (`github.event.pull_request.user.type != 'Bot'`). A bot push to a
-  human-authored PR is still reviewed.
+  human-authored PR and a base-branch merge into the PR branch (GitHub's **Update branch**) are
+  still reviewed; the shared workflow disables PR-Agent's `push_trigger_ignore_bot_commits` and
+  `push_trigger_ignore_merge_commits` defaults.
 - The review step uses Requesty's DeepInfra-hosted `deepseek-v4.1-flash-1214` endpoint at
   high effort, falling back in-run to DeepInfra's `deepseek-v4.1-flash-1017` endpoint.
   Both are pinned endpoints (no managed-policy route). Calls use the full 1M-token context and
