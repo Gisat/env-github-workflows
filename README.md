@@ -222,7 +222,9 @@ event-triggered workflow in this repository.
 
 - PRs from forks are skipped (`github.event.pull_request.head.repo.full_name == github.repository`).
 - PRs opened by bots are skipped (`github.event.pull_request.user.type != 'Bot'`). A bot push to a
-  human-authored PR is still reviewed.
+  human-authored PR and a base-branch merge into the PR branch (GitHub's **Update branch**) are
+  still reviewed; the shared workflow disables PR-Agent's `push_trigger_ignore_bot_commits` and
+  `push_trigger_ignore_merge_commits` defaults.
 - The review step uses Requesty's DeepInfra-hosted `deepseek-v4.1-flash-1214` endpoint at
   high effort, falling back in-run to DeepInfra's `deepseek-v4.1-flash-1017` endpoint.
   Both are pinned endpoints (no managed-policy route). Calls use the full 1M-token context and
@@ -233,7 +235,18 @@ event-triggered workflow in this repository.
   tokens) on the slower 1214 endpoint. A failed review command fails the job instead of
   reporting a green run.
 - PR-Agent currently runs with `CONFIG__LOG_LEVEL: "DEBUG"`; the workflow marks this as a
-  temporary diagnostic setting and says to revert it to `INFO` after diagnosis.
+  temporary diagnostic setting and says to revert it to `INFO` after diagnosis. Keep it at
+  `INFO` or `DEBUG`: the fail-closed skip detection below matches action-level skip messages
+  logged at `INFO`, so `WARNING` would hide them. `LITELLM__TURN_OFF_MESSAGE_LOGGING` is set to
+  `"true"` so prompts and model responses are not written to the step log even at `DEBUG`.
+- PR-Agent exits 0 on action-level skips (for example a merge-only push, bot commit, policy
+  ignore, PR with no files or no analyzable files, or an unchanged diff), which would leave a
+  green `review / pr_agent` check with no review. The workflow runs the image entrypoint under
+  bash, tees the log, and fails the job when an `INFO`/`WARNING` loguru record's message starts
+  with one of those skip messages (after stripping ANSI; matching only the message start keeps
+  model output, prompts, and PR-controlled filenames or labels from tripping it); normal reviews
+  and command failures behave as before. `GITHUB_ACTION_CONFIG__FAIL_ON_COMMAND_ERRORS` already
+  fails the job when a command fails after it starts.
 - Pushes trigger a full `/review`, not an incremental `/review -i`. Incremental reviews only see
   the delta since the previous run and produced false positives that claimed surviving code had
   been removed.

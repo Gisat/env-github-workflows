@@ -347,8 +347,10 @@ string, and `required: true` only verifies that the caller passed it, not that i
 - If **Require conversation resolution** is enabled, note that PR-Agent's own inline threads are not
   auto-resolved on GitHub yet. Either leave it off, set `PR_REVIEWER__INLINE_KEY_ISSUES=false` in the
   shared workflow, or resolve the threads manually.
-- PRs from forks and PRs opened by bots are skipped by design. A bot push to a human-authored PR is
-  still reviewed.
+- PRs from forks and PRs opened by bots are skipped by design. A bot push to a human-authored PR
+  and a base-branch merge into the PR branch (GitHub's **Update branch**) are still reviewed. If
+  PR-Agent logs an action-level skip (for example policy ignore, no files/analyzable files, or
+  unchanged diff), the `review / pr_agent` job fails instead of reporting a green check.
 
 ### Release
 
@@ -483,6 +485,8 @@ After the callers and `renovate.json` are committed:
      `run-test: true`), and `docker-build` as configured. For `be-gisdata`, confirm
      `.github/ci/test.sh` runs tests inside the built image against PostGIS.
    - PR Agent posts a review. It is skipped for forks and bot-authored PRs by design.
+   - Merge the base branch into a PR branch (GitHub **Update branch**) and confirm PR Agent runs
+     a full review instead of skipping.
    - If auto-approval is enabled and the PR is clean and within the gates, PR Agent submits an
      approving review. Check the PR's review status, and the `PR Agent - Review` check when
      `publish_review_status: true`.
@@ -506,6 +510,7 @@ After the callers and `renovate.json` are committed:
 | `workflow not found` / `not found` on `uses:` | Repository not in `Gisat`, or *Access* in this repository is not set to the organization (step 1). |
 | A secret is empty at runtime | Not set in the target repository, or not passed by the caller; `required: true` only checks that it was passed. |
 | PR Agent does not run | Trigger is not `pull_request`, permissions are missing, or the PR is from a fork/bot. |
+| `review / pr_agent` fails with `PR-Agent skipped the review` | PR-Agent logged an action-level skip instead of running `/review` (for example policy ignore, no files/analyzable files, or unchanged diff). Check the step log for the skip line and fix the cause; base-branch merges and bot pushes are configured to review. |
 | `PR Agent - Review` check is missing | `publish_review_status` is `false` (the default), or the caller did not grant `checks: write`. |
 | PR Agent cannot read CI status / auto-approval always vetoes | Caller did not grant `checks: read` and `statuses: read` (or `statuses: write` when `require_ci: false`), or CI on the reviewed head is not green. A missing `statuses` scope surfaces as `403 Resource not accessible by integration` and a `status unavailable` CI gate. |
 | PR Agent reviews but never auto-approves | The repository/organisation does not allow GitHub Actions to approve PRs; `checks: read` or `statuses: read` (or `statuses: write` when `require_ci: false`) is missing; where CI runs (PRs to the default branch), the caller did not run `wait-for-checks.yml`, so the review raced PR Checks and saw `pending` (PR-Agent does not re-evaluate on CI completion); the PR has findings, touches a sensitive path, matches an `extra_risky_shapes` pattern, exceeds `max_changed_lines` or `max_changed_files`, has red/stale CI, is not current with base, is a draft, or the review was incremental. |

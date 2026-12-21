@@ -103,8 +103,12 @@ jobs:
       OPENAI__API_BASE: https://router.requesty.ai/v1
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # Temporary: detailed PR-Agent logs for diagnosing review failures. Revert to INFO
-      # after diagnosis.
+      # after diagnosis. Keep INFO or DEBUG: the skip detection wrapper on the PR-Agent step
+      # matches action-level skip messages logged at INFO, so WARNING would hide them.
       CONFIG__LOG_LEVEL: "DEBUG"
+      # At DEBUG PR-Agent otherwise prints the full model response to stdout. Keep message
+      # logging off so reviewed PR content cannot reach the step log.
+      LITELLM__TURN_OFF_MESSAGE_LOGGING: "true"
       CONFIG__TEMPERATURE: "0.2"
       # Models that must not receive a custom temperature. Both models in the chain are
       # DeepSeek V4.1 Flash, whose thinking mode ignores temperature, so the list is empty.
@@ -236,6 +240,11 @@ jobs:
       # delta since the previous run, which produced false positives that claimed a
       # surviving guard had been removed.
       GITHUB_ACTION_CONFIG__PUSH_COMMANDS: '["/review"]'
+      # PR-Agent skips a base-branch merge push ("Update branch") and a bot push by default,
+      # leaving the PR unreviewed behind a green check. Review those pushes instead; the
+      # wrapper on the PR-Agent step fails the job if PR-Agent still logs an action-level skip.
+      GITHUB_ACTION_CONFIG__PUSH_TRIGGER_IGNORE_MERGE_COMMITS: "false"
+      GITHUB_ACTION_CONFIG__PUSH_TRIGGER_IGNORE_BOT_COMMITS: "false"
       # Renamed from fail_on_tool_errors in v0.51.0. Fail the job when a command
       # (including /review) fails instead of reporting a green run with no review.
       GITHUB_ACTION_CONFIG__FAIL_ON_COMMAND_ERRORS: "true"
@@ -386,6 +395,15 @@ jobs:
       # Requesty endpoint.
       - name: "PR Agent (DeepSeek V4.1 Flash)"
         uses: docker://pragent/pr-agent:0.51.0-github_action@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd
+        # PR-Agent exits 0 on action-level skips (merge-only push, bot commit, policy ignore,
+        # no files/analyzable files, unchanged diff), which would leave a green check with no
+        # review. Run the image entrypoint under bash, tee its output, and fail the step if it
+        # exits non-zero or logs one of those skip messages. Strip ANSI codes and match only
+        # loguru INFO/WARNING record lines whose message starts with the skip text, so model
+        # responses, prompts, and PR-controlled filenames or labels cannot trip the check.
+        with:
+          entrypoint: /bin/bash
+          args: '-c "set -o pipefail; /entrypoint.sh 2>&1 | tee /tmp/pr-agent.log; rc=${PIPESTATUS[0]}; if [ $rc -ne 0 ]; then exit $rc; fi; sed -r ''s/\x1B\[[0-9;]*m//g'' /tmp/pr-agent.log > /tmp/pr-agent.clean.log; if grep -E -q ''^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3} [+-][0-9]{2}:[0-9]{2} [|] (INFO|WARNING) +[|] [^ ]+ - (Skipping synchronize:|No push_commands configured, skipping synchronize|Skipping action:|Auto feedback is disabled, skipping|Skipping initial review_requested event|Request ignored by policy|Request ignored: host settings|Unable to verify required PR labels|PR has no files:|PR has no analyzable files:|Skipping /review:)'' /tmp/pr-agent.clean.log; then echo ''::error::PR-Agent skipped the review (action-level skip); failing the job so a skipped review does not report success.''; exit 1; fi; exit 0"'
         env:
           CONFIG__ENABLE_AUTO_APPROVAL: ${{ inputs.auto_approve && steps.pr_size.outputs.within_cap == 'true' }}
           CONFIG__MODEL: openai/deepinfra/deepseek-v4.1-flash-1214
