@@ -681,6 +681,11 @@ suite. `--network host` lets the test container reach PostGIS on `localhost:5432
   `require_ci: false` in the PR Agent caller for those layers. See
   [Deferring CI to branch protection](#deferring-ci-to-branch-protection).
 - The `docker-build` job builds a single-platform image for a smoke build.
+- The `test` job exposes the GitHub Actions runtime variables (`ACTIONS_*`, including
+  `ACTIONS_RUNTIME_TOKEN`, `ACTIONS_CACHE_URL`, and `ACTIONS_RESULTS_URL`) to its steps so a
+  repository-owned `.github/ci/test.sh` can use the `type=gha` Docker build cache with
+  `docker buildx build`. The default `docker` driver requires the containerd image store for that
+  cache backend; create a `docker-container` buildx builder otherwise.
 - All jobs, including the script-driven test job, are part of the same `pr-checks.yml` run, so
   `wait-for-checks.yml` waits for them before PR Agent reviews.
 
