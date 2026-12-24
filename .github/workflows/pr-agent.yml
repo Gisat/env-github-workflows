@@ -125,7 +125,8 @@ jobs:
       # total timeout, so a timed-out primary leaves the full budget for the fallback.
       # Timeouts move on to fallback_models and 5xx responses retry the same model once
       # before falling back. DeepInfra 1214 is slower (~55 tok/s), so the 20-minute
-      # timeout remains the practical per-attempt limit (~66K output tokens).
+      # timeout remains the practical per-attempt limit (~66K output tokens) when it
+      # runs as the fallback.
       CONFIG__AI_TIMEOUT: "1200"
       CONFIG__NUM_RETRIES: "1"
       CONFIG__RETRY_SAME_MODEL_ON_TIMEOUT: "false"
@@ -387,9 +388,9 @@ jobs:
       # so pinning the action ref alone would not pin the code that actually runs. Renovate
       # updates the tag and digest together; to pin manually:
       #   docker buildx imagetools inspect pragent/pr-agent:<version>-github_action --format '{{.Manifest.Digest}}'
-      # Review model: best cost/quality. Primary is DeepInfra's 1214 endpoint
-      # (55 tok/s measured by Requesty, $0.098/$0.294 per 1M) and fallback is
-      # DeepInfra's 1017 endpoint (129 tok/s, $0.098/$0.294). Pin Requesty's
+      # Review model: best cost/quality. Primary is DeepInfra's 1017 endpoint
+      # (129 tok/s measured by Requesty, $0.098/$0.294 per 1M) and fallback is
+      # DeepInfra's 1214 endpoint (55 tok/s, $0.098/$0.294). Pin Requesty's
       # endpoints so the output cap is not limited by the 64K managed-policy route.
       # The openai/ prefix is litellm's transport prefix for the OpenAI-compatible
       # Requesty endpoint.
@@ -406,12 +407,12 @@ jobs:
           args: '-c "set -o pipefail; /entrypoint.sh 2>&1 | tee /tmp/pr-agent.log; rc=${PIPESTATUS[0]}; if [ $rc -ne 0 ]; then exit $rc; fi; sed -r ''s/\x1B\[[0-9;]*m//g'' /tmp/pr-agent.log > /tmp/pr-agent.clean.log; if grep -E -q ''^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3} [+-][0-9]{2}:[0-9]{2} [|] (INFO|WARNING) +[|] [^ ]+ - (Skipping synchronize:|No push_commands configured, skipping synchronize|Skipping action:|Auto feedback is disabled, skipping|Skipping initial review_requested event|Request ignored by policy|Request ignored: host settings|Unable to verify required PR labels|PR has no files:|PR has no analyzable files:|Skipping /review:)'' /tmp/pr-agent.clean.log; then echo ''::error::PR-Agent skipped the review (action-level skip); failing the job so a skipped review does not report success.''; exit 1; fi; exit 0"'
         env:
           CONFIG__ENABLE_AUTO_APPROVAL: ${{ inputs.auto_approve && steps.pr_size.outputs.within_cap == 'true' }}
-          CONFIG__MODEL: openai/deepinfra/deepseek-v4.1-flash-1214
-          CONFIG__FALLBACK_MODELS: '["openai/deepinfra/deepseek-v4.1-flash-1017"]'
+          CONFIG__MODEL: openai/deepinfra/deepseek-v4.1-flash-1017
+          CONFIG__FALLBACK_MODELS: '["openai/deepinfra/deepseek-v4.1-flash-1214"]'
           # DeepSeek V4.1 Flash supports none/low/medium/high/xhigh/max in Requesty;
           # use high. The 384K output cap leaves room for reasoning plus the final
           # answer, subject to the per-attempt timeout above.
           CONFIG__REASONING_EFFORT: high
           # Opt both DeepSeek models into the generic reasoning_effort path so
           # config.reasoning_effort reaches Requesty for both DeepInfra model IDs.
-          CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: '["deepinfra/deepseek-v4.1-flash-1214", "deepinfra/deepseek-v4.1-flash-1017"]'
+          CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: '["deepinfra/deepseek-v4.1-flash-1017", "deepinfra/deepseek-v4.1-flash-1214"]'
