@@ -225,14 +225,14 @@ event-triggered workflow in this repository.
   human-authored PR and a base-branch merge into the PR branch (GitHub's **Update branch**) are
   still reviewed; the shared workflow disables PR-Agent's `push_trigger_ignore_bot_commits` and
   `push_trigger_ignore_merge_commits` defaults.
-- The review step uses Requesty's DeepInfra-hosted `deepseek-v4.1-flash-1214` endpoint at
-  high effort, falling back in-run to DeepInfra's `deepseek-v4.1-flash-1017` endpoint.
+- The review step uses Requesty's DeepInfra-hosted `deepseek-v4.1-flash-1017` endpoint at
+  high effort, falling back in-run to DeepInfra's `deepseek-v4.1-flash-1214` endpoint.
   Both are pinned endpoints (no managed-policy route). Calls use the full 1M-token context and
   a 384K output cap, the common maximum of the two models (DeepInfra 1214 advertises 1M output;
   1017's DeepSeek spec is 384K), so reasoning is not cut off by a token cap. Measured output
-  speed is roughly 55 tok/s on DeepInfra 1214 and 129 tok/s on DeepInfra 1017; each model
+  speed is roughly 129 tok/s on DeepInfra 1017 and 55 tok/s on DeepInfra 1214; each model
   attempt gets up to 20 minutes, which remains the practical per-attempt limit (~66K output
-  tokens) on the slower 1214 endpoint. A failed review command fails the job instead of
+  tokens) on the slower 1214 fallback endpoint. A failed review command fails the job instead of
   reporting a green run.
 - PR-Agent currently runs with `CONFIG__LOG_LEVEL: "DEBUG"`; the workflow marks this as a
   temporary diagnostic setting and says to revert it to `INFO` after diagnosis. Keep it at
