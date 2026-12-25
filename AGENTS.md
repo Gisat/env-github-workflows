@@ -26,8 +26,9 @@ requests; all other workflow execution happens in consuming repositories.
 - `renovate-preset.json` is the shared Renovate preset, consumed with
   `extends: ["github>Gisat/env-github-workflows//renovate-preset.json"]`. Keep it generic: no
   repository-specific package rules, schedules, timezones, automerge, or version caps; those belong
-  in the consuming repository's `renovate.json`. The deliberate exception is the rule that keeps
-  reusable workflow calls to `Gisat/env-github-workflows` on `@main` unpinned. Its rules are a
+  in the consuming repository's `renovate.json`. The deliberate exceptions are the rules that keep
+  reusable workflow calls to `Gisat/env-github-workflows` on `@main` and
+  `Gisat/ptr-github-issues-for-notion` action calls on `@wip` unpinned. Its rules are a
   public contract; document changes in `README.md`.
 - Reusable workflows and the Renovate preset are resolved from the default branch, so `main` must
   stay deployable and `renovate-preset.json` valid.

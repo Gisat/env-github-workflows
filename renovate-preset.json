@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Gisat shared Renovate preset: pin digest-capable dependencies (Docker images and GitHub Actions) by tag and digest, keep reusable workflow calls to Gisat/env-github-workflows on @main unpinned, group patch and minor updates into one PR each, and leave major updates to Renovate's defaults so curated peer groups stay together.",
+  "description": "Gisat shared Renovate preset: pin digest-capable dependencies (Docker images and GitHub Actions) by tag and digest, keep reusable workflow calls to Gisat/env-github-workflows on @main and Gisat/ptr-github-issues-for-notion action calls on @wip unpinned, group patch and minor updates into one PR each, and leave major updates to Renovate's defaults so curated peer groups stay together.",
   "extends": ["config:recommended"],
   "pinDigests": true,
   "dependencyDashboardApproval": false,
@@ -23,6 +23,14 @@
       "matchDepTypes": ["workflow"],
       "matchPackageNames": ["Gisat/env-github-workflows"],
       "matchCurrentValue": "main",
+      "pinDigests": false
+    },
+    {
+      "description": "Keep Gisat/ptr-github-issues-for-notion action calls on @wip instead of digest-pinning them to a commit SHA.",
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["action"],
+      "matchPackageNames": ["Gisat/ptr-github-issues-for-notion"],
+      "matchCurrentValue": "wip",
       "pinDigests": false
     }
   ]
