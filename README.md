@@ -213,6 +213,10 @@ workflow-level token reach PR-Agent, which processes untrusted PR text.
   (Settings → Actions → General → Workflow permissions). Without it, PR-Agent reviews but cannot
   submit the approving review. For an organisation-wide GitHub App identity, extend the workflow to
   mint an App token instead of using `GITHUB_TOKEN`.
+- Requesty's model catalog reports 30-day data retention for `meta/muse-ember-1.1` (data not
+  used for training). Because it is the primary review model, PR diff content is sent to it
+  first; the DeepInfra DeepSeek fallback endpoints are zero-retention. Confirm this meets your
+  data-processing requirements before adopting the shared workflow.
 
 **Self-review.** This repository reviews its own pull requests with
 `.github/workflows/pr-agent-self.yml`, which calls the shared workflow locally. It is the only
@@ -225,15 +229,23 @@ event-triggered workflow in this repository.
   human-authored PR and a base-branch merge into the PR branch (GitHub's **Update branch**) are
   still reviewed; the shared workflow disables PR-Agent's `push_trigger_ignore_bot_commits` and
   `push_trigger_ignore_merge_commits` defaults.
-- The review step uses Requesty's DeepInfra-hosted `deepseek-v4.1-flash-1017` endpoint at
-  high effort, falling back in-run to DeepInfra's `deepseek-v4.1-flash-1214` endpoint.
-  Both are pinned endpoints (no managed-policy route). Calls use the full 1M-token context and
-  a 384K output cap, the common maximum of the two models (DeepInfra 1214 advertises 1M output;
-  1017's DeepSeek spec is 384K), so reasoning is not cut off by a token cap. Measured output
-  speed is roughly 129 tok/s on DeepInfra 1017 and 55 tok/s on DeepInfra 1214; each model
-  attempt gets up to 20 minutes, which remains the practical per-attempt limit (~66K output
-  tokens) on the slower 1214 fallback endpoint. A failed review command fails the job instead of
-  reporting a green run.
+- The review runs as one workflow step per model so reasoning effort can differ per model
+  (PR-Agent's `reasoning_effort` is a single global setting per invocation). The primary step
+  uses Requesty's `meta/muse-ember-1.1` endpoint at `xhigh` effort; if that step fails, the next
+  step uses DeepInfra's `deepseek-v4.1-flash-1017` endpoint at `xhigh`, then DeepInfra's
+  `deepseek-v4.1-flash-1214` endpoint at `xhigh`. All are pinned endpoints (no managed-policy
+  route). Calls use the full 1M-token context and a 384K output cap, the common maximum of the
+  three models (Meta advertises 524K output, DeepInfra 1214 advertises 1M, and 1017's DeepSeek
+  spec is 384K), so reasoning is not cut off by a token cap. Measured output speed is roughly
+  129 tok/s on DeepInfra 1017 and 55 tok/s on DeepInfra 1214; each model attempt gets up to 20
+  minutes, which remains the practical per-attempt limit (~66K output tokens) on the slower 1214
+  fallback endpoint, and the three steps can consume up to ~60 minutes of LLM time before
+  same-model retries. A failed review command fails the job instead of reporting a green run; if
+  every model step fails, the job fails. Each fallback is a full PR-Agent invocation, so a step
+  that fails after PR-Agent has already published a review, check, or approval causes the next
+  step to rerun the review; persistent comment/finding dedup suppresses duplicate findings, but
+  publication is not rolled back. Requesty's catalog reports 30-day data retention for
+  `meta/muse-ember-1.1`; the DeepInfra DeepSeek endpoints are zero-retention.
 - PR-Agent currently runs with `CONFIG__LOG_LEVEL: "DEBUG"`; the workflow marks this as a
   temporary diagnostic setting and says to revert it to `INFO` after diagnosis. Keep it at
   `INFO` or `DEBUG`: the fail-closed skip detection below matches action-level skip messages
@@ -268,9 +280,11 @@ event-triggered workflow in this repository.
   at 10 (`MAX_EXTRA_LINES`), so the wider configured values take effect only on a future version
   that honors them. Earlier findings are kept in the prompt, and a human-resolved inline thread
   suppresses the same finding unless the code changes.
-- Model, fallback models, and review thresholds are set through `CONFIG__*`, `PR_REVIEWER__*`
-  and `GITHUB_ACTION_CONFIG__*` environment variables in the shared workflow. Adjust
-  `CONFIG__MODEL` there to change the model for all consumers.
+- Model, per-model reasoning effort, and review thresholds are set through `CONFIG__*`,
+  `PR_REVIEWER__*` and `GITHUB_ACTION_CONFIG__*` environment variables in the shared workflow.
+  Each model step sets `CONFIG__MODEL` and `CONFIG__REASONING_EFFORT`; change them there to
+  adjust the chain for all consumers. `CONFIG__FALLBACK_MODELS` is `[]` because fallback is
+  handled by the ordered workflow steps.
 - Reviews run with the full 1M-token per-call context. If a diff still exceeds that budget,
   PR-Agent splits it into up to 8 parallel chunk reviews and merges the results instead of
   dropping files.
