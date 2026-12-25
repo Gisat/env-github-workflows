@@ -103,33 +103,44 @@ jobs:
       OPENAI__API_BASE: https://router.requesty.ai/v1
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # Temporary: detailed PR-Agent logs for diagnosing review failures. Revert to INFO
-      # after diagnosis. Keep INFO or DEBUG: the skip detection wrapper on the PR-Agent step
-      # matches action-level skip messages logged at INFO, so WARNING would hide them.
+      # after diagnosis. Keep INFO or DEBUG: the skip detection wrapper on the PR-Agent model
+      # steps matches action-level skip messages logged at INFO, so WARNING would hide them.
       CONFIG__LOG_LEVEL: "DEBUG"
       # At DEBUG PR-Agent otherwise prints the full model response to stdout. Keep message
       # logging off so reviewed PR content cannot reach the step log.
       LITELLM__TURN_OFF_MESSAGE_LOGGING: "true"
       CONFIG__TEMPERATURE: "0.2"
-      # Models that must not receive a custom temperature. Both models in the chain are
-      # DeepSeek V4.1 Flash, whose thinking mode ignores temperature, so the list is empty.
+      # Models that must not receive a custom temperature. All three models in the chain are
+      # reasoning models whose thinking mode ignores temperature, so the list is empty. If a
+      # provider rejects temperature for a model, add its Requesty ID here.
       CONFIG__NO_TEMPERATURE_MODELS: '[]'
-      # Per-call context. Both DeepInfra endpoints support the full 1M context; the
-      # 384K output cap below leaves ~650K for input.
+      # Per-call context. All three models support the full 1M context; the 384K output cap
+      # below leaves ~650K for input.
       CONFIG__MAX_MODEL_TOKENS: "1048576"
       CONFIG__CUSTOM_MODEL_MAX_TOKENS: "1048576"
-      # DeepInfra 1214 advertises up to 1M output and 1017's DeepSeek spec caps at
-      # 384K, so use the common maximum (384K) for both models. This removes the
-      # 131K/64K caps that reasoning could exhaust before the final answer.
+      # Meta Muse Ember 1.1 advertises up to 524K output, DeepInfra 1214 up to 1M, and 1017's
+      # DeepSeek spec caps at 384K, so use the common maximum (384K) for all three models.
+      # This removes the 131K/64K caps that reasoning could exhaust before the final answer.
       CONFIG__MAX_OUTPUT_TOKENS: "384000"
-      # Per-call LLM timeout. Each attempt gets up to 20 minutes and the step has no
-      # total timeout, so a timed-out primary leaves the full budget for the fallback.
-      # Timeouts move on to fallback_models and 5xx responses retry the same model once
-      # before falling back. DeepInfra 1214 is slower (~55 tok/s), so the 20-minute
-      # timeout remains the practical per-attempt limit (~66K output tokens) when it
-      # runs as the fallback.
+      # Per-call LLM timeout. Each model runs in its own step and each attempt gets up to 20
+      # minutes with no total step timeout, so a timed-out primary leaves the full budget for
+      # each fallback step. Within a step, 5xx responses retry the same model once
+      # (CONFIG__NUM_RETRIES) before the step fails and the next model step runs; timeouts do
+      # not retry the same model (CONFIG__RETRY_SAME_MODEL_ON_TIMEOUT: false) and fail over to
+      # the next step. DeepInfra 1214 is slower (~55 tok/s), so the 20-minute timeout remains
+      # the practical per-attempt limit (~66K output tokens) when it runs as a fallback.
       CONFIG__AI_TIMEOUT: "1200"
       CONFIG__NUM_RETRIES: "1"
       CONFIG__RETRY_SAME_MODEL_ON_TIMEOUT: "false"
+      # Each model runs as its own workflow step (below) so CONFIG__REASONING_EFFORT can differ
+      # per model: PR-Agent's reasoning_effort is a single global setting per invocation. Disable
+      # PR-Agent's in-run fallback chain so each step tries only its own model; the next workflow
+      # step runs when the previous step fails. An empty list also replaces the v0.51.0 default
+      # fallback model.
+      CONFIG__FALLBACK_MODELS: '[]'
+      # Opt all three models into PR-Agent's generic reasoning_effort path so each step's
+      # CONFIG__REASONING_EFFORT reaches Requesty. IDs match through the openai/ transport prefix.
+      CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: '["meta/muse-ember-1.1", "deepinfra/deepseek-v4.1-flash-1017", "deepinfra/deepseek-v4.1-flash-1214"]'
       CONFIG__PERSISTENT_INLINE_COMMENTS: "true"
       # Send more of the surrounding code with each hunk, and let PR-Agent expand to the
       # enclosing function, so a guard removed from one hunk can be checked against the
@@ -243,12 +254,21 @@ jobs:
       GITHUB_ACTION_CONFIG__PUSH_COMMANDS: '["/review"]'
       # PR-Agent skips a base-branch merge push ("Update branch") and a bot push by default,
       # leaving the PR unreviewed behind a green check. Review those pushes instead; the
-      # wrapper on the PR-Agent step fails the job if PR-Agent still logs an action-level skip.
+      # wrapper on the PR-Agent model steps fails the job if PR-Agent still logs an
+      # action-level skip.
       GITHUB_ACTION_CONFIG__PUSH_TRIGGER_IGNORE_MERGE_COMMITS: "false"
       GITHUB_ACTION_CONFIG__PUSH_TRIGGER_IGNORE_BOT_COMMITS: "false"
       # Renamed from fail_on_tool_errors in v0.51.0. Fail the job when a command
       # (including /review) fails instead of reporting a green run with no review.
       GITHUB_ACTION_CONFIG__FAIL_ON_COMMAND_ERRORS: "true"
+      # PR-Agent exits 0 on action-level skips (merge-only push, bot commit, policy ignore,
+      # no files/analyzable files, unchanged diff), which would leave a green check with no
+      # review. Run the image entrypoint under bash, tee its output, and fail the step if it
+      # exits non-zero or logs one of those skip messages. Strip ANSI codes and match only
+      # loguru INFO/WARNING record lines whose message starts with the skip text, so model
+      # responses, prompts, and PR-controlled filenames or labels cannot trip the check.
+      # All three model steps share this wrapper.
+      PR_AGENT_WRAPPER_ARGS: '-c "set -o pipefail; /entrypoint.sh 2>&1 | tee /tmp/pr-agent.log; rc=${PIPESTATUS[0]}; if [ $rc -ne 0 ]; then exit $rc; fi; sed -r ''s/\x1B\[[0-9;]*m//g'' /tmp/pr-agent.log > /tmp/pr-agent.clean.log; if grep -E -q ''^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3} [+-][0-9]{2}:[0-9]{2} [|] (INFO|WARNING) +[|] [^ ]+ - (Skipping synchronize:|No push_commands configured, skipping synchronize|Skipping action:|Auto feedback is disabled, skipping|Skipping initial review_requested event|Request ignored by policy|Request ignored: host settings|Unable to verify required PR labels|PR has no files:|PR has no analyzable files:|Skipping /review:)'' /tmp/pr-agent.clean.log; then echo ''::error::PR-Agent skipped the review (action-level skip); failing the job so a skipped review does not report success.''; exit 1; fi; exit 0"'
     steps:
       # A zero or fractional cap would reach PR-Agent as num_max_findings: 0 asks the
       # model for no findings, and a non-integer is not a valid cap. Fail before the
@@ -388,31 +408,60 @@ jobs:
       # so pinning the action ref alone would not pin the code that actually runs. Renovate
       # updates the tag and digest together; to pin manually:
       #   docker buildx imagetools inspect pragent/pr-agent:<version>-github_action --format '{{.Manifest.Digest}}'
-      # Review model: best cost/quality. Primary is DeepInfra's 1017 endpoint
-      # (129 tok/s measured by Requesty, $0.098/$0.294 per 1M) and fallback is
-      # DeepInfra's 1214 endpoint (55 tok/s, $0.098/$0.294). Pin Requesty's
-      # endpoints so the output cap is not limited by the 64K managed-policy route.
-      # The openai/ prefix is litellm's transport prefix for the OpenAI-compatible
-      # Requesty endpoint.
-      - name: "PR Agent (DeepSeek V4.1 Flash)"
+      # Review model chain. Primary is Requesty's Meta Muse Ember 1.1 endpoint (1M context,
+      # 524K max output, $0.07/$0.35 per 1M) and fallbacks are DeepInfra's 1017 endpoint
+      # (129 tok/s measured by Requesty, $0.098/$0.294 per 1M) and 1214 endpoint
+      # (55 tok/s, $0.098/$0.294). Pin Requesty's endpoints so the output cap is not limited
+      # by the 64K managed-policy route. The openai/ prefix is litellm's transport prefix for
+      # the OpenAI-compatible Requesty endpoint; the Requesty IDs are meta/muse-ember-1.1,
+      # deepinfra/deepseek-v4.1-flash-1017 and deepinfra/deepseek-v4.1-flash-1214.
+      # Requesty's catalog reports 30-day data retention for meta/muse-ember-1.1; the
+      # DeepInfra DeepSeek endpoints are zero-retention.
+      #
+      # Each model runs as its own step so CONFIG__REASONING_EFFORT can differ per model:
+      # PR-Agent's reasoning_effort is a single global setting per invocation. Each step sets
+      # CONFIG__FALLBACK_MODELS to [] (job-level above), so PR-Agent tries only that step's
+      # model; the next step runs when the previous step fails. The first two steps use
+      # continue-on-error so a later step can still succeed; the last step's failure fails
+      # the job. All three models are configured at xhigh effort (one step below max).
+      # A failed step triggers a full PR-Agent rerun on the next model, so a failure after
+      # PR-Agent has already published a review, check, or approval is not rolled back.
+      # Persistent comment/finding dedup suppresses duplicate findings, but publication is not
+      # transactional; this is the tradeoff for per-model reasoning effort.
+      - name: "PR Agent (Meta Muse Ember 1.1)"
+        id: pr_agent_meta
+        continue-on-error: true
         uses: docker://pragent/pr-agent:0.51.0-github_action@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd
-        # PR-Agent exits 0 on action-level skips (merge-only push, bot commit, policy ignore,
-        # no files/analyzable files, unchanged diff), which would leave a green check with no
-        # review. Run the image entrypoint under bash, tee its output, and fail the step if it
-        # exits non-zero or logs one of those skip messages. Strip ANSI codes and match only
-        # loguru INFO/WARNING record lines whose message starts with the skip text, so model
-        # responses, prompts, and PR-controlled filenames or labels cannot trip the check.
         with:
           entrypoint: /bin/bash
-          args: '-c "set -o pipefail; /entrypoint.sh 2>&1 | tee /tmp/pr-agent.log; rc=${PIPESTATUS[0]}; if [ $rc -ne 0 ]; then exit $rc; fi; sed -r ''s/\x1B\[[0-9;]*m//g'' /tmp/pr-agent.log > /tmp/pr-agent.clean.log; if grep -E -q ''^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3} [+-][0-9]{2}:[0-9]{2} [|] (INFO|WARNING) +[|] [^ ]+ - (Skipping synchronize:|No push_commands configured, skipping synchronize|Skipping action:|Auto feedback is disabled, skipping|Skipping initial review_requested event|Request ignored by policy|Request ignored: host settings|Unable to verify required PR labels|PR has no files:|PR has no analyzable files:|Skipping /review:)'' /tmp/pr-agent.clean.log; then echo ''::error::PR-Agent skipped the review (action-level skip); failing the job so a skipped review does not report success.''; exit 1; fi; exit 0"'
+          args: ${{ env.PR_AGENT_WRAPPER_ARGS }}
+        env:
+          CONFIG__ENABLE_AUTO_APPROVAL: ${{ inputs.auto_approve && steps.pr_size.outputs.within_cap == 'true' }}
+          CONFIG__MODEL: openai/meta/muse-ember-1.1
+          # Meta Muse Ember 1.1 supports low/medium/high/xhigh/max (no none) in Requesty.
+          CONFIG__REASONING_EFFORT: xhigh
+      - name: "PR Agent (DeepSeek V4.1 Flash 1017 fallback)"
+        id: pr_agent_deepseek_1017
+        if: ${{ !cancelled() && steps.pr_agent_meta.outcome == 'failure' }}
+        continue-on-error: true
+        uses: docker://pragent/pr-agent:0.51.0-github_action@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd
+        with:
+          entrypoint: /bin/bash
+          args: ${{ env.PR_AGENT_WRAPPER_ARGS }}
         env:
           CONFIG__ENABLE_AUTO_APPROVAL: ${{ inputs.auto_approve && steps.pr_size.outputs.within_cap == 'true' }}
           CONFIG__MODEL: openai/deepinfra/deepseek-v4.1-flash-1017
-          CONFIG__FALLBACK_MODELS: '["openai/deepinfra/deepseek-v4.1-flash-1214"]'
-          # DeepSeek V4.1 Flash supports none/low/medium/high/xhigh/max in Requesty;
-          # use high. The 384K output cap leaves room for reasoning plus the final
-          # answer, subject to the per-attempt timeout above.
-          CONFIG__REASONING_EFFORT: high
-          # Opt both DeepSeek models into the generic reasoning_effort path so
-          # config.reasoning_effort reaches Requesty for both DeepInfra model IDs.
-          CONFIG__ADDITIONAL_REASONING_EFFORT_MODELS: '["deepinfra/deepseek-v4.1-flash-1017", "deepinfra/deepseek-v4.1-flash-1214"]'
+          # DeepSeek V4.1 Flash supports none/low/medium/high/xhigh/max in Requesty.
+          CONFIG__REASONING_EFFORT: xhigh
+      - name: "PR Agent (DeepSeek V4.1 Flash 1214 fallback)"
+        id: pr_agent_deepseek_1214
+        if: ${{ !cancelled() && steps.pr_agent_meta.outcome == 'failure' && steps.pr_agent_deepseek_1017.outcome == 'failure' }}
+        uses: docker://pragent/pr-agent:0.51.0-github_action@sha256:94c7134dc1d6addde4e3d62738d6076996e3cf0ef561fc5e15eb72d46667e2dd
+        with:
+          entrypoint: /bin/bash
+          args: ${{ env.PR_AGENT_WRAPPER_ARGS }}
+        env:
+          CONFIG__ENABLE_AUTO_APPROVAL: ${{ inputs.auto_approve && steps.pr_size.outputs.within_cap == 'true' }}
+          CONFIG__MODEL: openai/deepinfra/deepseek-v4.1-flash-1214
+          # DeepSeek V4.1 Flash supports none/low/medium/high/xhigh/max in Requesty.
+          CONFIG__REASONING_EFFORT: xhigh
