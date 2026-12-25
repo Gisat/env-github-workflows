@@ -35,7 +35,7 @@ which adds them. **v0.51.0 is required before enabling auto-approval.**
 
 | Piece | File | Current behaviour |
 |---|---|---|
-| AI review | `.github/workflows/pr-agent.yml` | Reviews PRs with Claude Sonnet 5.5, DeepSeek V4.1 Flash fallback, large-PR chunking. **Never approves.** Skips forks and bots. Uses full `/review` on push (incremental `/review -i` only sees the delta and produced false positives). Every review posts findings inline up to `max_inline_threads`; `persistent_inline_comments` plus `persistent_finding_state` deduplicate existing findings so later runs do not re-post a finding that already has a thread. Pinned by runtime image digest (`v0.51.0`). |
+| AI review | `.github/workflows/pr-agent.yml` | Reviews PRs with Meta Muse Ember 1.1 at xhigh effort, falling back through separate workflow steps to DeepSeek V4.1 Flash 1017 then 1214 at xhigh effort, with large-PR chunking. Auto-approval is opt-in and disabled by default. Skips forks and bots. Uses full `/review` on push (incremental `/review -i` only sees the delta and produced false positives). Every review posts findings inline up to `max_inline_threads`; `persistent_inline_comments` plus `persistent_finding_state` deduplicate existing findings so later runs do not re-post a finding that already has a thread. Pinned by runtime image digest (`v0.51.0`). |
 | CI | `.github/workflows/pr-checks.yml` | Lint, format check, test, Docker build. |
 | Release | `.github/workflows/release.yml` | semantic-release on push to `main`. |
 | Stacked PRs | `README.md` | Documents `gh stack` / release train (Graphite-style). |
