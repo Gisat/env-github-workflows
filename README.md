@@ -901,16 +901,19 @@ The preset builds on `config:recommended` and:
   images, and `docker://` container actions) and GitHub Actions (repository actions and reusable
   workflow calls, pinned to a commit SHA with a same-line version comment). Managers that default
   `pinDigests` to `false`, such as `helm-values`, need an explicit rule to enable pinning;
-- keeps reusable workflow calls to this repository on `@main` unpinned: calls such as
-  `uses: Gisat/env-github-workflows/.github/workflows/pr-checks.yml@main` stay on `@main` instead
-  of being pinned to a commit SHA;
+- keeps reusable workflow calls to this repository on `@main` and
+  `Gisat/ptr-github-issues-for-notion` action calls on `@wip` unpinned: calls such as
+  `uses: Gisat/env-github-workflows/.github/workflows/pr-checks.yml@main` and
+  `uses: Gisat/ptr-github-issues-for-notion@wip` stay on their branch instead of being pinned to a
+  commit SHA;
 - groups all patch updates into one PR and all minor updates into another;
 - leaves major updates to Renovate's defaults, so curated groups such as `eslint`, React, or Jest
   move their peer versions together while unrelated majors each get their own PR;
 - leaves Dependency Dashboard approval off, so Renovate opens branches and PRs directly.
 
-Reusable workflow calls to other repositories remain subject to `pinDigests`. A repository that
-wants those calls to stay on a branch can override the pinning for them in its own `renovate.json`:
+Other reusable workflow calls and GitHub Actions remain subject to `pinDigests`. A repository
+that wants those calls to stay on a branch can override the pinning for them in its own
+`renovate.json`:
 
 ```json
 {
@@ -923,8 +926,8 @@ wants those calls to stay on a branch can override the pinning for them in its o
 }
 ```
 
-A call to this repository that was already pinned to a commit SHA is not unpinned automatically;
-restore its `@main` ref manually.
+A call to either repository that was already pinned to a commit SHA is not unpinned
+automatically; restore its branch ref manually.
 
 The preset deliberately sets no schedule or timezone and enables no automerge; add those per
 repository.
