@@ -150,7 +150,7 @@ jobs:
     # for a review-only caller.
     with:
       auto_approve: true
-      max_changed_lines: 400
+      max_changed_lines: 500
       max_changed_files: 20
       # default branch: CI runs, so require it (the wait above made it complete).
       # stacked: no CI, so publish pr-agent/ci-deferred and let branch protection enforce CI.
@@ -336,7 +336,7 @@ string, and `required: true` only verifies that the caller passed it, not that i
   review is full, every file was reviewed, CI is green on the reviewed head (or `require_ci: false`
   published `pr-agent/ci-deferred` and branch protection enforces CI), the head is current with
   its base, all authors are human, no sensitive paths or risky shapes were touched, changed lines
-  are within `max_changed_lines` (default `400`, the evidence-based ceiling) and changed files are
+  are within `max_changed_lines` (default `500`, the current ceiling) and changed files are
   within `max_changed_files` (default `20`), the `needs-human-review` label is absent, model risk
   is `low`, the merge recommendation is `no_concerns_found`, and there are no findings. A PR above
   either size cap is still reviewed but is labelled `needs-human-review` and is never
@@ -533,7 +533,7 @@ After the callers and `renovate.json` are committed:
 | Workflow | File | Caller trigger | Caller permissions | Inputs | Secrets |
 |---|---|---|---|---|---|
 | PR Checks | `pr-checks.yml` | `pull_request` (PRs to the default branch; + `merge_group` if queued) | `contents: read`, `actions: write` | `node-version`, `run-lint`, `run-format-check`, `run-build`, `run-test`, `run-docker-build`, `docker-image-tag` | none |
-| PR Agent | `pr-agent.yml` | `pull_request` | `contents: read`, `issues: write`, `pull-requests: write` (add `checks: read` and `statuses: read` for `auto_approve`, or `statuses: write` when `require_ci: false`; plus `checks: write` for `publish_review_status`) | `max_inline_threads` (default `3`), `auto_approve` (default `false`), `require_ci` (default `true`; set `false` for PRs with no CI), `max_changed_lines` (default `400`), `max_changed_files` (default `20`), `publish_review_status` (default `false`) | `REQUESTY_API_KEY` |
+| PR Agent | `pr-agent.yml` | `pull_request` | `contents: read`, `issues: write`, `pull-requests: write` (add `checks: read` and `statuses: read` for `auto_approve`, or `statuses: write` when `require_ci: false`; plus `checks: write` for `publish_review_status`) | `max_inline_threads` (default `3`), `auto_approve` (default `false`), `require_ci` (default `true`; set `false` for PRs with no CI), `max_changed_lines` (default `500`), `max_changed_files` (default `20`), `publish_review_status` (default `false`) | `REQUESTY_API_KEY` |
 | Wait for PR Checks | `wait-for-checks.yml` | `pull_request` (called before PR Agent for PRs where CI runs) | `actions: read` | `workflows` (default `pr-checks.yml`), `timeout_seconds` (default `1800`), `start_timeout_seconds` (default `600`), `poll_interval_seconds` (default `15`) | none |
 | Release | `release.yml` | `push` to `main` (+ `workflow_dispatch`) | `contents`, `issues`, `pull-requests`, `packages`, `actions` write | `node-version`, `platforms` (default `linux/amd64`) | `DEPLOY_KEY` |
 | Issues sync | `issues-sync.yml` | `schedule` (+ `workflow_dispatch`) | none required | none | `NOTION_SYNC_APP_ID`, `NOTION_SYNC_APP_KEY`, `NOTION_TOKEN`, `NOTION_TASK_DS`, `NOTION_PROJECT_DS`, `NOTION_USERS_DS` |

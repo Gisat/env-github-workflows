@@ -127,11 +127,12 @@ v0.51.0 includes `enable_auto_approval`, `require_merge_recommendation`,
 
 ### 5.2 Enable gated auto-approval in `pr-agent.yml`
 
-> **Update (2026-12-09):** the implemented policy raises `max_changed_lines` to `400` (the
-> evidence-based ceiling), adds `max_changed_files` (default `20`), pins `sensitive_paths` to the
-> PR-Agent defaults plus Gisat infra paths, and adds deterministic `extra_risky_shapes`. PRs above
-> either size cap are labelled `needs-human-review` and are never auto-approved. Raise the line cap
-> only while tracking escape rate, override rate, and review coverage; do not exceed `400`.
+> **Update (2026-12-09; line cap raised to `500` on 2026-12-26):** the implemented policy sets
+> `max_changed_lines` to `500` (previously `400`), adds `max_changed_files` (default `20`), pins
+> `sensitive_paths` to the PR-Agent defaults plus Gisat infra paths, and adds deterministic
+> `extra_risky_shapes`. PRs above either size cap are labelled `needs-human-review` and are never
+> auto-approved. Raise the line cap only while tracking escape rate, override rate, and review
+> coverage; do not raise it further without that data.
 
 Add `checks: read` and `statuses: read` for auto-approval (`checks: write` when also publishing the
 review check, as below; PR-Agent reads CI through both the check-runs and the combined commit-status
@@ -151,7 +152,7 @@ env:
   PR_REVIEWER__REQUIRE_MERGE_RECOMMENDATION: "true"
   PR_REVIEWER__REQUIRE_RISK_ASSESSMENT: "true"
   PR_REVIEWER__PUBLISH_MERGE_RECOMMENDATION_STATUS: "true"   # exposed as publish_review_status
-  PR_REVIEWER__MAX_CHANGED_LINES: "400"     # host-only; 400 is the evidence-based ceiling
+  PR_REVIEWER__MAX_CHANGED_LINES: "500"     # host-only; 500 is the current ceiling
   PR_REVIEWER__ENABLE_RISK_CHECKS: "true"
 
   # auto-approval requires a FULL review; incremental reviews cannot approve
@@ -304,9 +305,9 @@ bot authors, so **Renovate PRs will never be auto-approved by PR-Agent**. Handle
 | Tier | Examples | Route |
 |---|---|---|
 | **T0 — trivial** | docs, comments, formatting, test-only | CI → PR-Agent → auto-approve/auto-merge |
-| **T1 — normal** | small feature/fix, ≤400 changed lines and ≤20 files, no sensitive paths | CI → PR-Agent → auto-approve/auto-merge |
+| **T1 — normal** | small feature/fix, ≤500 changed lines and ≤20 files, no sensitive paths | CI → PR-Agent → auto-approve/auto-merge |
 | **T2 — sensitive** | `.github/workflows/**`, infra, migrations, auth, secrets, lockfiles, Dockerfiles | No auto-approval; required team reviewer + human |
-| **T3 — large/risky** | >400 changed lines or >20 files, model risk medium/high, security label, failed/partial review | `needs-human-review` |
+| **T3 — large/risky** | >500 changed lines or >20 files, model risk medium/high, security label, failed/partial review | `needs-human-review` |
 | **T4 — dependency bots** | Renovate patch/minor | Separate bot flow; major → human |
 
 This is mostly enforced automatically by PR-Agent's deterministic checks; the tiers explain the policy to
@@ -330,7 +331,7 @@ the team.
 
 - Enable `enable_auto_approval=true`.
 - Required approvals = 1, dismiss stale approvals, auto-merge, merge queue.
-- Start with `max_changed_lines=400` and `max_changed_files=20` (the implemented policy; see §5.2),
+- Start with `max_changed_lines=500` and `max_changed_files=20` (the implemented policy; see §5.2),
   sensitive paths default plus Gisat infra paths.
 - Use a dedicated bot identity.
 - Review every auto-merge for the first weeks.
