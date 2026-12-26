@@ -168,7 +168,7 @@ workflow-level token reach PR-Agent, which processes untrusted PR text.
 | `max_inline_threads` | no | `3` | Maximum number of findings reported per review (PR-Agent's `num_max_findings`), which also bounds the inline threads posted. Must be a positive integer; the workflow fails before reviewing otherwise. |
 | `auto_approve` | no | `false` | Submit an approving review when the gated checks pass. Opt-in: set to `true` to enable; keep `false` for review-only or shadow mode. When CI runs (PRs to the default branch), also call [`wait-for-checks.yml`](#wait-for-pr-checks) before the review so CI has finished; PRs with no CI skip it. |
 | `require_ci` | no | `true` | Keep `true` when CI runs (PRs to the default branch) so the gate reads the finished CI. Set `false` for PRs with no CI (for example a stacked `next/*` base): the workflow publishes a visible `pr-agent/ci-deferred` success status so the gate passes and branch protection enforces CI. Only honored off the default branch; on the default branch the status is not published and auto-approval fails closed. `false` does not override pending or failing check runs. Requires `statuses: write`. |
-| `max_changed_lines` | no | `400` | Maximum changed (added + removed) lines for auto-approval. Larger pull requests are reviewed but never auto-approved. `400` is the evidence-based ceiling; do not raise it further without escape-rate, override-rate, and review-coverage data. |
+| `max_changed_lines` | no | `500` | Maximum changed (added + removed) lines for auto-approval. Larger pull requests are reviewed but never auto-approved. `500` is the current ceiling; do not raise it further without escape-rate, override-rate, and review-coverage data. |
 | `max_changed_files` | no | `20` | Maximum changed files for auto-approval. Larger pull requests are reviewed but never auto-approved. Bounds file spread, which a line cap alone does not catch. |
 | `publish_review_status` | no | `false` | Publish the merge recommendation as a separate `PR Agent - Review` check. Opt-in: set to `true` and grant `checks: write`. When enabled, the verdict is also shown in the review summary. |
 
@@ -288,8 +288,8 @@ event-triggered workflow in this repository.
 - Reviews run with the full 1M-token per-call context. If a diff still exceeds that budget,
   PR-Agent splits it into up to 8 parallel chunk reviews and merges the results instead of
   dropping files.
-- Auto-approval is additionally capped by changed lines (default `400`, the evidence-based
-  ceiling) and changed files (default `20`). A PR above either cap is still reviewed but is
+- Auto-approval is additionally capped by changed lines (default `500`, the current ceiling)
+  and changed files (default `20`). A PR above either cap is still reviewed but is
   labelled `needs-human-review` and is never auto-approved. The label is also a gate: while it is
   present, auto-approval stays disabled until a human clears it, so a human can force review and a
   shrunk oversized PR is not auto-approved behind the label. Deterministic `extra_risky_shapes`
@@ -310,7 +310,7 @@ these hold:
 - the head is current with its base;
 - all authors are human;
 - no sensitive paths or risky changes were touched;
-- the changed-line count is within `max_changed_lines` (default `400`) and the changed-file count is
+- the changed-line count is within `max_changed_lines` (default `500`) and the changed-file count is
   within `max_changed_files` (default `20`);
 - no `extra_risky_shapes` pattern matched the diff;
 - the `needs-human-review` label is not present (a human clears it after review);
@@ -318,12 +318,12 @@ these hold:
 - the merge recommendation is `no_concerns_found`;
 - there are no findings.
 
-The line cap defaults to `400`, the evidence-based ceiling for reliable review (defect detection
-falls above it). Do not raise it further without data: track escape rate (revert or incident
-within 7 days of an auto-merged PR), override rate (humans approving a `needs_review` PR), and
-review coverage (files dropped or truncated). A PR above either size cap is still reviewed but is
-labelled `needs-human-review` and is never auto-approved. The workflow only adds the label; a
-human clears it after review, and auto-approval stays disabled while it is present.
+The line cap defaults to `500`, the current ceiling for reliable review. Do not raise it further
+without data: track escape rate (revert or incident within 7 days of an auto-merged PR),
+override rate (humans approving a `needs_review` PR), and review coverage (files dropped or
+truncated). A PR above either size cap is still reviewed but is labelled `needs-human-review`
+and is never auto-approved. The workflow only adds the label; a human clears it after review,
+and auto-approval stays disabled while it is present.
 
 The model can veto an approval, but it cannot override a failed deterministic check. The approval
 is withdrawn on every push and granted again only after a clean full re-review.

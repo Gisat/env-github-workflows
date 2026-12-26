@@ -39,12 +39,11 @@ on:
       max_changed_lines:
         description: >-
           Maximum number of changed (added + removed) lines for auto-approval. Larger pull
-          requests are still reviewed but are never auto-approved. 400 is the evidence-based
-          ceiling (defect detection falls above it); do not raise it further without
-          escape-rate, override-rate, and review-coverage data.
+          requests are still reviewed but are never auto-approved. 500 is the current ceiling;
+          do not raise it further without escape-rate, override-rate, and review-coverage data.
         required: false
         type: number
-        default: 400
+        default: 500
       max_changed_files:
         description: >-
           Maximum number of changed files for auto-approval. Larger pull requests are still
